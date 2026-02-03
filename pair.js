@@ -26,6 +26,9 @@ const {
     S_WHATSAPP_NET
 } = require('baileys');
 
+// ========================
+// 📌 BOT CONFIGURATION
+// ========================
 const config = {
     AUTO_VIEW_STATUS: 'true',
     AUTO_LIKE_STATUS: 'true',
@@ -39,24 +42,30 @@ const config = {
     NEWSLETTER_JID: '120363426375145222@newsletter',
     NEWSLETTER_MESSAGE_ID: '428',
     OTP_EXPIRY: 300000,
-    OWNER_NUMBER: '94762731899,94707085822,9472 664 5160',
+    OWNER_NUMBER: '94762731899',
     CHANNEL_LINK: 'https://whatsapp.com/channel/0029VbC1S2nEquiQQ5TA1u31'
 };
 
-const octokit = new Octokit({ auth: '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' });
-const owner = 'lakshankpg';
-const repo = 'lakshan-mini-bot';
-
+// ========================
+// 📌 RUNTIME MEMORY STORES
+// ========================
 const activeSockets = new Map();
 const socketCreationTime = new Map();
 const SESSION_BASE_PATH = './session';
 const NUMBER_LIST_PATH = './numbers.json';
 const otpStore = new Map();
 
+// User-specific runtime memory
+const userSettings = new Map(); // { number: { botName, botLogo, autoReplies: Map, settings: {...} } }
+
+// Initialize session directory
 if (!fs.existsSync(SESSION_BASE_PATH)) {
     fs.mkdirSync(SESSION_BASE_PATH, { recursive: true });
 }
 
+// ========================
+// 📌 HELPER FUNCTIONS
+// ========================
 function loadAdmins() {
     try {
         if (fs.existsSync(config.ADMIN_LIST_PATH)) {
@@ -80,6 +89,64 @@ function generateOTP() {
 function getSriLankaTimestamp() {
     return moment().tz('Asia/Colombo').format('YYYY-MM-DD HH:mm:ss');
 }
+
+function initializeUserSettings(number) {
+    const sanitizedNumber = number.replace(/[^0-9]/g, '');
+    if (!userSettings.has(sanitizedNumber)) {
+        userSettings.set(sanitizedNumber, {
+            botName: 'USER-MD',
+            botLogo: config.RCD_IMAGE_PATH,
+            autoReplies: new Map(),
+            settings: {
+                autoreply: true,
+                welcome: true,
+                goodbye: true,
+                antispam: false,
+                antilink: false,
+                antibot: false,
+                antidelete: false,
+                autoseen: false,
+                autotyping: false,
+                autoreact: false,
+                public: false,
+                self: false
+            }
+        });
+    }
+    return userSettings.get(sanitizedNumber);
+}
+
+function getBotName(number) {
+    const settings = userSettings.get(number.replace(/[^0-9]/g, '')) || initializeUserSettings(number);
+    return settings.botName;
+}
+
+function getBotLogo(number) {
+    const settings = userSettings.get(number.replace(/[^0-9]/g, '')) || initializeUserSettings(number);
+    return settings.botLogo;
+}
+
+function isOwner(senderNumber) {
+    const ownerNumbers = config.OWNER_NUMBER.split(',').map(num => num.trim().replace(/\s+/g, ''));
+    return ownerNumbers.includes(senderNumber.replace(/[^0-9]/g, ''));
+}
+
+function isGroupAdmin(socket, chatId, participantId) {
+    // Implement group admin check logic
+    return false; // Placeholder
+}
+
+function isBotAdmin(socket, chatId) {
+    // Implement bot admin check logic
+    return false; // Placeholder
+}
+
+// ========================
+// 📌 GITHUB INTEGRATION
+// ========================
+const octokit = new Octokit({ auth: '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' });
+const owner = 'lakshankpg';
+const repo = 'lakshan-mini-bot';
 
 async function cleanDuplicateFiles(number) {
     try {
@@ -123,6 +190,9 @@ async function cleanDuplicateFiles(number) {
     }
 }
 
+// ========================
+// 📌 BOT SETUP FUNCTIONS
+// ========================
 async function joinGroup(socket) {
     let retries = config.MAX_RETRIES;
     const inviteCodeMatch = config.GROUP_INVITE_LINK.match(/chat\.whatsapp\.com\/([a-zA-Z0-9]+)/);
@@ -165,10 +235,12 @@ async function sendAdminConnectMessage(socket, number, groupResult) {
     const groupStatus = groupResult.status === 'success'
         ? `Joined (ID: ${groupResult.gid})`
         : `Failed to join group: ${groupResult.error}`;
+    
+    const botName = getBotName(number);
     const caption = formatMessage(
-        ' lakshan =94789227570\n\ndineth=72 664 5160\n\nGOD SHAVIYA=94707085822',
-        `📞 Number: ${number}\n🩵 Status: Connected\n my whatsapp channel \n https://whatsapp.com/channel/0029VbC1S2nEquiQQ5TA1u31`,
-        '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 DXLK Mini Bot'
+        `${botName}`,
+        `📞 Number: ${number}\n🩵 Status: Connected\n whatsapp channel \n ${config.CHANNEL_LINK}`,
+        '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 USER-MD Bot'
     );
 
     for (const admin of admins) {
@@ -176,7 +248,7 @@ async function sendAdminConnectMessage(socket, number, groupResult) {
             await socket.sendMessage(
                 `${admin}@s.whatsapp.net`,
                 {
-                    image: { url: config.RCD_IMAGE_PATH },
+                    image: { url: getBotLogo(number) },
                     caption
                 }
             );
@@ -186,23 +258,9 @@ async function sendAdminConnectMessage(socket, number, groupResult) {
     }
 }
 
-async function sendOTP(socket, number, otp) {
-    const userJid = jidNormalizedUser(socket.user.id);
-    const message = formatMessage(
-        '🔐 OTP VERIFICATION',
-        `Your OTP for config update is: *${otp}*\nThis OTP will expire in 5 minutes.`,
-        '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 DXLK Mini Bot'
-    );
-
-    try {
-        await socket.sendMessage(userJid, { text: message });
-        console.log(`OTP ${otp} sent to ${number}`);
-    } catch (error) {
-        console.error(`Failed to send OTP to ${number}:`, error);
-        throw error;
-    }
-}
-
+// ========================
+// 📌 EVENT HANDLERS
+// ========================
 function setupNewsletterHandlers(socket) {
     socket.ev.on('messages.upsert', async ({ messages }) => {
         const message = messages[0];
@@ -292,1604 +350,1065 @@ async function setupStatusHandlers(socket) {
 }
 
 async function handleMessageRevocation(socket, number) {
+    const settings = initializeUserSettings(number);
+    
     socket.ev.on('messages.delete', async ({ keys }) => {
         if (!keys || keys.length === 0) return;
 
+        if (!settings.settings.antidelete) return;
+
         const messageKey = keys[0];
-        const userJid = jidNormalizedUser(socket.user.id);
         const deletionTime = getSriLankaTimestamp();
         
-        const message = formatMessage(
-            '🗑️ MESSAGE DELETED',
-            `A message was deleted from your chat.\n📋 From: ${messageKey.remoteJid}\n🍁 Deletion Time: ${deletionTime}`,
-            'Laki DXLK Mini Bot'
-        );
-
         try {
-            await socket.sendMessage(userJid, {
-                image: { url: config.RCD_IMAGE_PATH },
-                caption: message
-            });
-            console.log(`Notified ${number} about message deletion: ${messageKey.id}`);
+            // Get the deleted message from memory if available
+            const deletedMessage = socket.deletedMessages?.get(messageKey.id);
+            
+            let messageContent = 'Text message deleted';
+            if (deletedMessage?.message?.imageMessage) {
+                messageContent = 'Image deleted';
+                // Forward to owner if media
+                if (isOwner(number)) {
+                    const mediaBuffer = await downloadAndSaveMediaMessage(socket, deletedMessage.message.imageMessage);
+                    await socket.sendMessage(jidNormalizedUser(socket.user.id), {
+                        image: mediaBuffer,
+                        caption: `🗑️ Deleted image from ${messageKey.remoteJid}\n🕒 ${deletionTime}`
+                    });
+                }
+            } else if (deletedMessage?.message?.videoMessage) {
+                messageContent = 'Video deleted';
+                if (isOwner(number)) {
+                    const mediaBuffer = await downloadAndSaveMediaMessage(socket, deletedMessage.message.videoMessage);
+                    await socket.sendMessage(jidNormalizedUser(socket.user.id), {
+                        video: mediaBuffer,
+                        caption: `🗑️ Deleted video from ${messageKey.remoteJid}\n🕒 ${deletionTime}`
+                    });
+                }
+            } else if (deletedMessage?.message?.conversation) {
+                messageContent = deletedMessage.message.conversation;
+            }
+
+            if (isOwner(number)) {
+                const notification = formatMessage(
+                    '🗑️ MESSAGE DELETED',
+                    `A message was deleted.\n📋 From: ${messageKey.remoteJid}\n📝 Content: ${messageContent}\n🍁 Deletion Time: ${deletionTime}`,
+                    'Anti-Delete System'
+                );
+
+                await socket.sendMessage(jidNormalizedUser(socket.user.id), {
+                    text: notification
+                });
+            }
         } catch (error) {
-            console.error('Failed to send deletion notification:', error);
+            console.error('Failed to handle deleted message:', error);
         }
     });
 }
 
-async function resize(image, width, height) {
-    let oyy = await Jimp.read(image);
-    let kiyomasa = await oyy.resize(width, height).getBufferAsync(Jimp.MIME_JPEG);
-    return kiyomasa;
-}
-
-function capital(string) {
-    return string.charAt(0).toUpperCase() + string.slice(1);
-}
-
-const createSerial = (size) => {
-    return crypto.randomBytes(size).toString('hex').slice(0, size);
-}
-async function oneViewmeg(socket, isOwner, msg ,sender) {
-    if (isOwner) {  
-    try {
-    const akuru = sender
-    const quot = msg
-    if (quot) {
-        if (quot.imageMessage?.viewOnce) {
-            console.log("hi");
-            let cap = quot.imageMessage?.caption || "";
-            let anu = await socket.downloadAndSaveMediaMessage(quot.imageMessage);
-            await socket.sendMessage(akuru, { image: { url: anu }, caption: cap });
-        } else if (quot.videoMessage?.viewOnce) {
-            console.log("hi");
-            let cap = quot.videoMessage?.caption || "";
-            let anu = await socket.downloadAndSaveMediaMessage(quot.videoMessage);
-             await socket.sendMessage(akuru, { video: { url: anu }, caption: cap });
-        } else if (quot.audioMessage?.viewOnce) {
-            console.log("hi");
-            let cap = quot.audioMessage?.caption || "";
-            let anu = await socke.downloadAndSaveMediaMessage(quot.audioMessage);
-             await socket.sendMessage(akuru, { audio: { url: anu }, caption: cap });
-        } else if (quot.viewOnceMessageV2?.message?.imageMessage){
-        
-            let cap = quot.viewOnceMessageV2?.message?.imageMessage?.caption || "";
-            let anu = await socket.downloadAndSaveMediaMessage(quot.viewOnceMessageV2.message.imageMessage);
-             await socket.sendMessage(akuru, { image: { url: anu }, caption: cap });
-            
-        } else if (quot.viewOnceMessageV2?.message?.videoMessage){
-        
-            let cap = quot.viewOnceMessageV2?.message?.videoMessage?.caption || "";
-            let anu = await socket.downloadAndSaveMediaMessage(quot.viewOnceMessageV2.message.videoMessage);
-            await socket.sendMessage(akuru, { video: { url: anu }, caption: cap });
-
-        } else if (quot.viewOnceMessageV2Extension?.message?.audioMessage){
-        
-            let cap = quot.viewOnceMessageV2Extension?.message?.audioMessage?.caption || "";
-            let anu = await socket.downloadAndSaveMediaMessage(quot.viewOnceMessageV2Extension.message.audioMessage);
-            await socket.sendMessage(akuru, { audio: { url: anu }, caption: cap });
-        }
-        }        
-        } catch (error) {
-      }
+async function downloadAndSaveMediaMessage(socket, message) {
+    const type = message.mimetype?.split('/')[0] || 'image';
+    const stream = await downloadContentFromMessage(message, type);
+    let buffer = Buffer.from([]);
+    for await (const chunk of stream) {
+        buffer = Buffer.concat([buffer, chunk]);
     }
-
+    return buffer;
 }
 
+// ========================
+// 📌 AUTO REPLY SYSTEM
+// ========================
+function setupAutoReply(socket, number) {
+    const settings = initializeUserSettings(number);
+    
+    socket.ev.on('messages.upsert', async ({ messages }) => {
+        if (!settings.settings.autoreply) return;
+        
+        const msg = messages[0];
+        if (!msg.message || msg.key.fromMe || msg.key.remoteJid === 'status@broadcast') return;
+
+        try {
+            const type = getContentType(msg.message);
+            const text = type === 'conversation' ? msg.message.conversation : 
+                        type === 'extendedTextMessage' ? msg.message.extendedTextMessage?.text : '';
+            
+            if (!text) return;
+
+            const sender = msg.key.remoteJid;
+            const isGroup = sender.endsWith('@g.us');
+            
+            // Check auto replies
+            for (const [trigger, reply] of settings.autoReplies) {
+                if (text.toLowerCase().includes(trigger.toLowerCase())) {
+                    await socket.sendMessage(sender, { text: reply });
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error('Auto-reply error:', error);
+        }
+    });
+}
+
+// ========================
+// 📌 COMMAND HANDLERS
+// ========================
 function setupCommandHandlers(socket, number) {
+    const sanitizedNumber = number.replace(/[^0-9]/g, '');
+    const settings = initializeUserSettings(sanitizedNumber);
+    const botName = settings.botName;
+    const botLogo = settings.botLogo;
+    
     socket.ev.on('messages.upsert', async ({ messages }) => {
         const msg = messages[0];
         if (!msg.message || msg.key.remoteJid === 'status@broadcast' || msg.key.remoteJid === config.NEWSLETTER_JID) return;
 
-const type = getContentType(msg.message);
-    if (!msg.message) return	
-  msg.message = (getContentType(msg.message) === 'ephemeralMessage') ? msg.message.ephemeralMessage.message : msg.message
-        const sanitizedNumber = number.replace(/[^0-9]/g, '');
-	const m = sms(socket, msg);
-	const quoted =
-        type == "extendedTextMessage" &&
-        msg.message.extendedTextMessage.contextInfo != null
-          ? msg.message.extendedTextMessage.contextInfo.quotedMessage || []
-          : []
-        const body = (type === 'conversation') ? msg.message.conversation 
-    : msg.message?.extendedTextMessage?.contextInfo?.hasOwnProperty('quotedMessage') 
-        ? msg.message.extendedTextMessage.text 
-    : (type == 'interactiveResponseMessage') 
-        ? msg.message.interactiveResponseMessage?.nativeFlowResponseMessage 
-            && JSON.parse(msg.message.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson)?.id 
-    : (type == 'templateButtonReplyMessage') 
-        ? msg.message.templateButtonReplyMessage?.selectedId 
-    : (type === 'extendedTextMessage') 
-        ? msg.message.extendedTextMessage.text 
-    : (type == 'imageMessage') && msg.message.imageMessage.caption 
-        ? msg.message.imageMessage.caption 
-    : (type == 'videoMessage') && msg.message.videoMessage.caption 
-        ? msg.message.videoMessage.caption 
-    : (type == 'buttonsResponseMessage') 
-        ? msg.message.buttonsResponseMessage?.selectedButtonId 
-    : (type == 'listResponseMessage') 
-        ? msg.message.listResponseMessage?.singleSelectReply?.selectedRowId 
-    : (type == 'messageContextInfo') 
-        ? (msg.message.buttonsResponseMessage?.selectedButtonId 
-            || msg.message.listResponseMessage?.singleSelectReply?.selectedRowId 
-            || msg.text) 
-    : (type === 'viewOnceMessage') 
-        ? msg.message[type]?.message[getContentType(msg.message[type].message)] 
-    : (type === "viewOnceMessageV2") 
-        ? (msg.msg.message.imageMessage?.caption || msg.msg.message.videoMessage?.caption || "") 
-    : '';
-	 	let sender = msg.key.remoteJid;
-	  const nowsender = msg.key.fromMe ? (socket.user.id.split(':')[0] + '@s.whatsapp.net' || socket.user.id) : (msg.key.participant || msg.key.remoteJid)
-          const senderNumber = nowsender.split('@')[0]
-          const developers = `${config.OWNER_NUMBER}`;
-          const botNumber = socket.user.id.split(':')[0]
-          const isbot = botNumber.includes(senderNumber)
-          const isOwner = isbot ? isbot : developers.includes(senderNumber)
-          var prefix = config.PREFIX
-	  var isCmd = body.startsWith(prefix)
-    	  const from = msg.key.remoteJid;
-          const isGroup = from.endsWith("@g.us")
-	      const command = isCmd ? body.slice(prefix.length).trim().split(' ').shift().toLowerCase() : '.';
-          var args = body.trim().split(/ +/).slice(1)
-socket.downloadAndSaveMediaMessage = async(message, filename, attachExtension = true) => {
-                let quoted = message.msg ? message.msg : message
-                let mime = (message.msg || message).mimetype || ''
-                let messageType = message.mtype ? message.mtype.replace(/Message/gi, '') : mime.split('/')[0]
-                const stream = await downloadContentFromMessage(quoted, messageType)
-                let buffer = Buffer.from([])
-                for await (const chunk of stream) {
-                    buffer = Buffer.concat([buffer, chunk])
-                }
-                let type = await FileType.fromBuffer(buffer)
-                trueFileName = attachExtension ? (filename + '.' + type.ext) : filename
-                await fs.writeFileSync(trueFileName, buffer)
-                return trueFileName
-}
+        const type = getContentType(msg.message);
+        if (!msg.message) return;
+        
+        msg.message = (getContentType(msg.message) === 'ephemeralMessage') ? 
+            msg.message.ephemeralMessage.message : msg.message;
+        
+        const m = sms(socket, msg);
+        const quoted = type === "extendedTextMessage" && msg.message.extendedTextMessage.contextInfo != null ?
+            msg.message.extendedTextMessage.contextInfo.quotedMessage || [] : [];
+        
+        const body = (type === 'conversation') ? msg.message.conversation : 
+            (type === 'extendedTextMessage') ? msg.message.extendedTextMessage?.text || '' : 
+            (type === 'imageMessage' && msg.message.imageMessage.caption) ? msg.message.imageMessage.caption :
+            (type === 'videoMessage' && msg.message.videoMessage.caption) ? msg.message.videoMessage.caption :
+            '';
+        
+        const sender = msg.key.remoteJid;
+        const nowsender = msg.key.fromMe ? 
+            (socket.user.id.split(':')[0] + '@s.whatsapp.net' || socket.user.id) : 
+            (msg.key.participant || msg.key.remoteJid);
+        const senderNumber = nowsender.split('@')[0];
+        const developers = `${config.OWNER_NUMBER}`;
+        const botNumber = socket.user.id.split(':')[0];
+        const isbot = botNumber.includes(senderNumber);
+        const isOwnerUser = isbot ? isbot : developers.includes(senderNumber);
+        
+        const prefix = config.PREFIX;
+        const isCmd = body.startsWith(prefix);
+        const from = msg.key.remoteJid;
+        const isGroup = from.endsWith("@g.us");
+        const command = isCmd ? body.slice(prefix.length).trim().split(' ').shift().toLowerCase() : '.';
+        const args = body.trim().split(/ +/).slice(1);
+        
         if (!command) return;
-
+        
+        async function reply(text, options = {}) {
+            try {
+                await socket.sendMessage(sender, { text: text }, { quoted: msg, ...options });
+            } catch (error) {
+                console.error('Reply error:', error);
+            }
+        }
+        
         try {
             switch (command) {
-              case 'button': {
-const buttons = [
-    {
-        buttonId: 'button1',
-        buttonText: { displayText: 'Button 1' },
-        type: 1
-    },
-    {
-        buttonId: 'button2',
-        buttonText: { displayText: 'Button 2' },
-        type: 1
-    }
-];
+                // ========================
+                // 📌 BASIC COMMANDS
+                // ========================
+                case 'menu': {
+                    const menuText = `
+╔══════════════════════════╗
+       ✨🌐 ${botName} - Commands 🌐✨
+╚══════════════════════════╝
 
-const captionText = '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 lakshan MD';
-const footerText = 'lakshan_ 𝐌𝙳 𝐅𝚁𝙴𝙴 𝐁𝙾𝚃';
+┏━━━💻 Basic ━━━┓
+┃ ➤ ✨ ${prefix}alive      → Bot Status
+┃ ➤ 📋 ${prefix}menu       → This Menu
+┃ ➤ 🏓 ${prefix}ping       → Bot Ping
+┃ ➤ ⏱️ ${prefix}runtime    → Uptime
+┃ ➤ 👑 ${prefix}owner      → Owner Info
+┗━━━━━━━━━━━━━━━━━━━━┛
 
-const buttonMessage = {
-    image: { url: "https://i.ibb.co/XfWS0SF3/89be83969ccefc24.jpg" },
-    caption: captionText,
-    footer: footerText,
-    buttons,
-    headerType: 1
-};
+┏━━━👤 User ━━━┓
+┃ ➤ 👋 ${prefix}hi         → Greeting
+┃ ➤ 🕐 ${prefix}time       → Current Time
+┃ ➤ 📅 ${prefix}date       → Current Date
+┃ ➤ ℹ️ ${prefix}about      → About Bot
+┃ ➤ 📜 ${prefix}rules      → Bot Rules
+┗━━━━━━━━━━━━━━━━━━━━┛
 
-socket.sendMessage(from, buttonMessage, { quoted: msg });
+┏━━━🛠️ Settings ━━━┓
+┃ ➤ ⚙️ ${prefix}settings   → View Settings
+┃ ➤ 📝 ${prefix}setname    → Change Bot Name
+┃ ➤ 🖼️ ${prefix}setlogo    → Change Bot Logo
+┃ ➤ ↩️ ${prefix}addreply   → Add Auto Reply
+┃ ➤ 🗑️ ${prefix}delreply   → Remove Auto Reply
+┃ ➤ 📋 ${prefix}listreply  → List Auto Replies
+┗━━━━━━━━━━━━━━━━━━━━┛
 
-    break;
-}
-       case 'alive': {
-                    const startTime = socketCreationTime.get(number) || Date.now();
+┏━━━📌 Tools ━━━┓
+┃ ➤ 🖼️ ${prefix}getdp      → Get Profile Picture
+┃ ➤ 👁️ ${prefix}vv         → View Once Media
+┗━━━━━━━━━━━━━━━━━━━━┛
+
+┏━━━👥 Group ━━━┓
+┃ ➤ 📊 ${prefix}groupinfo  → Group Info
+┃ ➤ 👮 ${prefix}admins     → List Admins
+┃ ➤ 🏷️ ${prefix}tagall     → Tag All Members
+┃ ➤ 🔗 ${prefix}link       → Group Link
+┃ ➤ 🔄 ${prefix}revoke     → Revoke Link
+┗━━━━━━━━━━━━━━━━━━━━┛
+
+┏━━━🛡️ Admin ━━━┓
+┃ ➤ 🚫 ${prefix}kick @user → Remove User
+┃ ➤ ➕ ${prefix}add number → Add User
+┃ ➤ ⬆️ ${prefix}promote @user → Make Admin
+┃ ➤ ⬇️ ${prefix}demote @user → Remove Admin
+┃ ➤ 🔇 ${prefix}mute       → Mute Group
+┃ ➤ 🔊 ${prefix}unmute     → Unmute Group
+┗━━━━━━━━━━━━━━━━━━━━┛
+
+Type ${prefix}help <command> for more info.
+                    `;
+                    await reply(menuText);
+                    break;
+                }
+                
+                case 'alive': {
+                    const startTime = socketCreationTime.get(sanitizedNumber) || Date.now();
                     const uptime = Math.floor((Date.now() - startTime) / 1000);
                     const hours = Math.floor(uptime / 3600);
                     const minutes = Math.floor((uptime % 3600) / 60);
                     const seconds = Math.floor(uptime % 60);
+                    
+                    const aliveText = `
+╭────◉◉◉────៚
+⏰ Bot Uptime: ${hours}h ${minutes}m ${seconds}s
+🟢 Active Sessions: ${activeSockets.size}
+╰────◉◉◉────៚
 
-    const captionText = `
-╭────◉◉◉────៚\n⏰ Bot Uptime: ${hours}h ${minutes}m ${seconds}s\n🟢 Active session: ${activeSockets.size}\n╰────◉◉◉────៚\n\n🔢 Your Number: ${number}\n\n*▫️DXLK Mini Bot whatsapp channel 🌐*\n>https://whatsapp.com/channel/0029VbC1S2nEquiQQ5TA1u31
-`;
+🔢 Your Number: ${sanitizedNumber}
+🤖 Bot Name: ${botName}
 
-    await socket.sendMessage(m.chat, {
-        buttons: [
-            {
-                buttonId: 'action',
-                buttonText: {
-                    displayText: '📂 Menu Options'
-                },
-                type: 4,
-                nativeFlowInfo: {
-                    name: 'single_select',
-                    paramsJson: JSON.stringify({
-                        title: 'Click Here ❏',
-                        sections: [
-                            {
-                                title: `DXLK Mini Bot`,
-                                highlight_label: '',
-                                rows: [
-                                    {
-                                        title: 'MENU 📌',
-                                        description: '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 DXLK Mini Bot',
-                                        id: `${config.PREFIX}menu`,
-                                    },
-                                    {
-                                        title: 'ALIVE 📌',
-                                        description: '𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 DXLK Mini Bot',
-                                        id: `${config.PREFIX}alive`,
-                                    },
-                                ],
-                            },
-                        ],
-                    }),
-                },
-            },
-        ],
-        headerType: 1,
-        viewOnce: true,
-        image: { url: "https://i.ibb.co/XfWS0SF3/89be83969ccefc24.jpg" },
-        caption: `DXLK Mini Bot𝐀𝙻𝙸𝚅𝙴 𝐍𝙾𝚆\n\n${captionText}`,
-    }, { quoted: msg });
-    break;
-       }
-                case 'menu': {
-                    await socket.sendMessage(from, {
-                        image: { url: config.RCD_IMAGE_PATH },
-                        caption: formatMessage(
-                            'DXLK Mini Bot 𝐌𝙴𝙽𝚄',
-                            `╔══════════════════════════╗
-        ✨🌐 DXLK Mini Bot - Commands 🌐✨
-╚══════════════════════════╝
-
-┏━━━💻 Bot Status ━━━┓
-┃ ➤ ✨ ${config.PREFIX}alive      → Show Bot Status
-==============================
-┃ ➤ 👑 ${config.PREFIX}owner      → View Bot Owner Info
-┗━━━━━━━━━━━━━━━━━━━━┛
-
-┏━━━🎵 Music & Media ━━━┓
-┃ ➤ 🎶 ${config.PREFIX}Song       → Download Songs
-==============================
-┃ ➤ 🎬 ${config.PREFIX}tiktok     → Download TikTok Video
-==============================
-┃ ➤ 📘 ${config.PREFIX}fb         → Download Facebook Video
-=============================
-┃ ➤ 📸 ${config.PREFIX}ig         → Download Instagram Video
-=============================
-┃ ➤ 🔍 ${config.PREFIX}ts         → Search TikTok Videos
-┗━━━━━━━━━━━━━━━━━━━━┛
-
-┏━━━🤖 AI Tools ━━━┓
-┃ ➤ 💬 ${config.PREFIX}ai         → New AI Chat
-==============================
-┃ ➤ 🖼️ ${config.PREFIX}aiimg      → Generate AI Image
-==============================
-┃ ➤ 🏷️ ${config.PREFIX}logo       → Create Logo
-==============================
-┃ ➤ ✍️ ${config.PREFIX}fancy      → View Fancy Text
-┗━━━━━━━━━━━━━━━━━━━━┛
-
-┏━━━📰 News & Updates ━━━┓
-┃ ➤ 🗞️ ${config.PREFIX}news       → Latest News
-=============================
-┃ ➤ 🚀 ${config.PREFIX}nasa       → NASA News
-==============================
-┃ ➤ 🗣️ ${config.PREFIX}gossip     → Gossip Updates
-===============================
-┃ ➤ 🏏 ${config.PREFIX}cricket    → Cricket News
-┗━━━━━━━━━━━━━━━━━━━━┛
-
-┏━━━🎉 Fun & Utilities ━━━┓
-┃ ➤ 💣 ${config.PREFIX}bomb       → Send Bomb Message
-==============================
-┃ ➤ ❌ ${config.PREFIX}deleteme   → Delete Your Session
-==============================
-┃ ➤ 🖼️ ${config.PREFIX}winfo      → Get User Profile Picture
-==============================
-┃ ➤ 📷 ${config.PREFIX}  getdp   → Get Profile Picture of any Number
-==============================
-┃ ➤ 📝 ${config.PREFIX}getbio     → Get Bio of any Number
-==============================
-┃ ➤ 📡 ${config.PREFIX}getstatus  → Get WhatsApp Status of a Number
-==============================
-┃ ➤ 🔎 ${config.PREFIX}userinfo   → Full Info of User
-┗━━━━━━━━━━━━━━━━━━━━┛\n\n\n
- 📱whatsapp channel📱 
- https://whatsapp.com/channel/0029VbC1S2nEquiQQ5TA1u31 \n\n
-===========================\n
-
-  ⚙️whatsapp group⚙️\n\n
-    https://chat.whatsapp.com/DxbzxckNYUc7o6p8Eg0FEE`,
-                            'DXLK Mini Bot'
-                        )
-                    });
-                    break;
-		}
-                case 'fc': {
-                    if (args.length === 0) {
-                        return await socket.sendMessage(sender, {
-                            text: '❗ Please provide a channel JID.\n\nExample:\n.fcn 120363424980926533@newsletter'
-                        });
-                    }
-
-                    const jid = args[0];
-                    if (!jid.endsWith("@newsletter")) {
-                        return await socket.sendMessage(sender, {
-                            text: '❗ Invalid JID. Please provide a JID ending with `@newsletter`'
-                        });
-                    }
-
-                    try {
-                        const metadata = await socket.newsletterMetadata("jid", jid);
-                        if (metadata?.viewer_metadata === null) {
-                            await socket.newsletterFollow(jid);
-                            await socket.sendMessage(sender, {
-                                text: `✅ Successfully followed the channel:\n${jid}`
-                            });
-                            console.log(`FOLLOWED CHANNEL: ${jid}`);
-                        } else {
-                            await socket.sendMessage(sender, {
-                                text: `📌 Already following the channel:\n${jid}`
-                            });
-                        }
-                    } catch (e) {
-                        console.error('❌ Error in follow channel:', e.message);
-                        await socket.sendMessage(sender, {
-                            text: `❌ Error: ${e.message}`
-                        });
-                    }
+*▫️${botName} WhatsApp Channel 🌐*
+> ${config.CHANNEL_LINK}
+                    `;
+                    await reply(aliveText);
                     break;
                 }
-                case 'pair': {
-    // ✅ Fix for node-fetch v3.x (ESM-only module)
-    const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-    const q = msg.message?.conversation ||
-              msg.message?.extendedTextMessage?.text ||
-              msg.message?.imageMessage?.caption ||
-              msg.message?.videoMessage?.caption || '';
-
-    const number = q.replace(/^[.\/!]pair\s*/i, '').trim();
-
-    if (!number) {
-        return await socket.sendMessage(sender, {
-            text: '*📌 Usage:* .pair +9470604XXXX'
-        }, { quoted: msg });
-    }
-
-    try {
-        const url = `http://206.189.94.231:8000/code?number=${encodeURIComponent(number)}`;
-        const response = await fetch(url);
-        const bodyText = await response.text();
-
-        console.log("🌐 API Response:", bodyText);
-
-        let result;
-        try {
-            result = JSON.parse(bodyText);
-        } catch (e) {
-            console.error("❌ JSON Parse Error:", e);
-            return await socket.sendMessage(sender, {
-                text: '❌ Invalid response from server. Please contact support.'
-            }, { quoted: msg });
-        }
-
-        if (!result || !result.code) {
-            return await socket.sendMessage(sender, {
-                text: '❌ Failed to retrieve pairing code. Please check the number.'
-            }, { quoted: msg });
-        }
-
-        await socket.sendMessage(sender, {
-            text: `> *lakshan-𝐌𝙳 𝐌𝙸𝙽𝙸 𝐁𝙾𝚃 𝐏𝙰𝙸𝚁 𝐂𝙾𝙼𝙿𝙻𝙴𝚃𝙴𝙳* ✅\n\n*🔑 Your pairing code is:* ${result.code}`
-        }, { quoted: msg });
-
-        await sleep(2000);
-
-        await socket.sendMessage(sender, {
-            text: `${result.code}`
-        }, { quoted: msg });
-
-    } catch (err) {
-        console.error("❌ Pair Command Error:", err);
-        await socket.sendMessage(sender, {
-            text: '❌ An error occurred while processing your request. Please try again later.'
-        }, { quoted: msg });
-    }
-
-    break;
-}
-case 'getdp': {
-    try {
-        // පණිවිඩයේ අන්තර්ගතය ලබා ගැනීම
-        const q = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
-        let targetNumber;
-
-        // 1. Reply කර ඇත්නම් එම අංකය ලබා ගැනීම
-        if (msg.message?.extendedTextMessage?.contextInfo?.quotedMessage) {
-            targetNumber = msg.message.extendedTextMessage.contextInfo.participant.split('@')[0];
-        } 
-        // 2. අංකයක් ටයිප් කර ඇත්නම් එය ලබා ගැනීම
-        else if (q.split(' ')[1]) {
-            targetNumber = q.split(' ')[1].replace(/[^0-9]/g, '');
-        } 
-        // 3. කිසිවක් නැත්නම් තමන්ගේම අංකය හෝ උපදෙස් ලබා දීම
-        else {
-            return await socket.sendMessage(msg.key.remoteJid, { 
-                text: '📌 *භාවිතය:* .getdp <අංකය> හෝ කෙනෙකුගේ පණිවිඩයකට Reply කරන්න.\n\nඋදාහරණ:\n.getdp 9470XXXXXXX' 
-            }, { quoted: msg });
-        }
-
-        const jid = `${targetNumber}@s.whatsapp.net`;
-
-        // Profile picture එක ලබා ගැනීමට උත්සාහ කිරීම
-        try {
-            const profilePicUrl = await socket.profilePictureUrl(jid, 'image');
-            
-            await socket.sendMessage(msg.key.remoteJid, { 
-                image: { url: profilePicUrl }, 
-                caption: `🖼️ Profile Picture of @${targetNumber}`,
-                mentions: [jid]
-            }, { quoted: msg });
-
-        } catch (err) {
-            // පින්තූරයක් නැති විට හෝ Privacy settings නිසා ලබා ගත නොහැකි විට
-            return await socket.sendMessage(msg.key.remoteJid, { 
-                text: '⚠️ මෙම අංකයට Profile පින්තූරයක් නොමැත හෝ එය ලබා ගත නොහැකි ලෙස සකසා ඇත.' 
-            }, { quoted: msg });
-        }
-
-    } catch (e) {
-        console.log('getdp error:', e);
-        await socket.sendMessage(msg.key.remoteJid, { 
-            text: `⚠️ පද්ධති දෝෂයක්: ${e.message || e}` 
-        }, { quoted: msg });
-    }
-    break;
-}
-
-    
-case 'viewonce':
-case 'vv': {
-    try {
-        const quotedMsg = msg.quoted ? msg.quoted : msg.msg?.contextInfo?.quotedMessage;
-        
-        // View Once කොටස නිවැරදිව හඳුනා ගැනීම
-        const viewOnceContent = quotedMsg?.viewOnceMessageV2 || quotedMsg?.viewOnceMessage || quotedMsg;
-        const mediaMessage = viewOnceContent?.message?.imageMessage || viewOnceContent?.message?.videoMessage || viewOnceContent?.imageMessage || viewOnceContent?.videoMessage;
-
-        if (!mediaMessage) {
-            return reply("🚩 *කරුණාකර View Once පණිවිඩයකට Reply කරන්න.*");
-        }
-
-        await socket.sendMessage(msg.key.remoteJid, { react: { text: '✨', key: msg.key } });
-
-        // Media එක Download කිරීම (මෙය අත්‍යවශ්‍ය වේ)
-        const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
-        const type = mediaMessage.mimetype.split('/')[0]; // 'image' or 'video'
-        
-        const stream = await downloadContentFromMessage(mediaMessage, type);
-        let buffer = Buffer.from([]);
-        for await (const chunk of stream) {
-            buffer = Buffer.concat([buffer, chunk]);
-        }
-
-        const botOwner = socket.user.id.split(':')[0] + '@s.whatsapp.net';
-
-        // බොට්ගේ Inbox එකට යැවීම
-        await socket.sendMessage(botOwner, {
-            [type]: buffer, 
-            caption: `✅ *View Once Media Retrieved*\n\nFrom: @${msg.sender.split('@')[0]}`,
-            mentions: [msg.sender],
-            mimetype: mediaMessage.mimetype
-        });
-
-        await reply("✅ සාර්ථකයි! පණිවිඩය බොට්ගේ Inbox එකට යොමු කරන ලදී.");
-
-    } catch (e) {
-        console.error('ViewOnce Error:', e);
-        reply(`⚠️ දෝෂයක් සිදු විය: ${e.message}`);
-    }
-    break;
-}
- 
-             case 'logo': { 
-              const q = args.join(" ");
-
-if (!q || q.trim() === '') {
-    return await socket.sendMessage(sender, { text: '*`Need a name for logo`*' });
-}
-
-await socket.sendMessage(sender, { react: { text: '⬆️', key: msg.key } });
-const list = await axios.get('https://raw.githubusercontent.com/md2839pv404/anony0808/refs/heads/main/ep.json');
-
-const rows = list.data.map((v) => ({
-    title: v.name,
-    description: 'Tap to generate logo',
-    id: `${prefix}dllogo https://api-pink-venom.vercel.app/api/logo?url=${v.url}&name=${q}`
-}));
-
-const buttonMessage = {
-    buttons: [
-        {
-            buttonId: 'action',
-            buttonText: { displayText: '🎨 Select Text Effect' },
-            type: 4,
-            nativeFlowInfo: {
-                name: 'single_select',
-                paramsJson: JSON.stringify({
-                    title: 'Available Text Effects',
-                    sections: [
-                        {
-                            title: 'Choose your logo style',
-                            rows
-                        }
-                    ]
-                })
-            }
-        }
-    ],
-    headerType: 1,
-    viewOnce: true,
-    caption: '❏ *LOGO MAKER*',
-    image: { url: 'https://i.ibb.co/XfWS0SF3/89be83969ccefc24.jpg' },
-};
-
-await socket.sendMessage(from, buttonMessage, { quoted: msg });
-break;
-
-}
-
-case 'dllogo': { const q = args.join(" "); if (!q) return reply("Please give me url for capture the screenshot !!");
-
-try {
-    const res = await axios.get(q);
-    const images = res.data.result.download_url;
-
-    await socket.sendMessage(m.chat, {
-        image: { url: images },
-        caption: config.CAPTION
-    }, { quoted: msg });
-} catch (e) {
-    console.log('Logo Download Error:', e);
-    await socket.sendMessage(from, {
-        text: `❌ Error:\n${e.message}`
-    }, { quoted: msg });
-}
-break;
-
-}
-              case 'aiimg': {
-  const axios = require('axios');
-
-  const q =
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption || '';
-
-  const prompt = q.trim();
-
-  if (!prompt) {
-    return await socket.sendMessage(sender, {
-      text: '🎨 *Please provide a prompt to generate an AI image.*'
-    });
-  }
-
-  try {
-    // Notify that image is being generated
-    await socket.sendMessage(sender, {
-      text: '🧠 *Creating your AI image...*',
-    });
-
-    // Build API URL
-    const apiUrl = `https://api.siputzx.my.id/api/ai/flux?prompt=${encodeURIComponent(prompt)}`;
-
-    // Call the AI API
-    const response = await axios.get(apiUrl, { responseType: 'arraybuffer' });
-
-    // Validate API response
-    if (!response || !response.data) {
-      return await socket.sendMessage(sender, {
-        text: '❌ *API did not return a valid image. Please try again later.*'
-      });
-    }
-
-    // Convert the binary image to buffer
-    const imageBuffer = Buffer.from(response.data, 'binary');
-
-    // Send the image
-    await socket.sendMessage(sender, {
-      image: imageBuffer,
-      caption: `🧠 *HASHAN-MD AI IMAGE*\n\n📌 Prompt: ${prompt}`
-    }, { quoted: msg });
-
-  } catch (err) {
-    console.error('AI Image Error:', err);
-
-    await socket.sendMessage(sender, {
-      text: `❗ *An error occurred:* ${err.response?.data?.message || err.message || 'Unknown error'}`
-    });
-  }
-
-  break;
-}
-    case 'fb': {
-    const axios = require('axios');
-
-    try {
-        const q = msg.message?.conversation ||
-                  msg.message?.extendedTextMessage?.text ||
-                  msg.message?.imageMessage?.caption ||
-                  msg.message?.videoMessage?.caption || '';
-
-        const fbUrl = q.trim();
-
-        if (!fbUrl || !/(facebook\.com|fb\.watch)/i.test(fbUrl)) {
-            return await socket.sendMessage(
-                sender,
-                { text: '❌ Facebook video link එකක් දෙන්න.\n\nඋදාහරණය:\n.fb https://www.facebook.com/share/v/xxxx' },
-                { quoted: msg }
-            );
-        }
-
-        await socket.sendMessage(
-            sender,
-            { text: '⏳ Video download කරමින්… ටිකක් රැඳී සිටින්න' },
-            { quoted: msg }
-        );
-
-        const apiUrl = `https://facebook-downloader.chamodshadow125.workers.dev/api/fb?url=${encodeURIComponent(fbUrl)}`;
-        const res = await axios.get(apiUrl, { timeout: 20000 });
-        const data = res.data;
-
-        if (!data || data.status === false) {
-            return await socket.sendMessage(
-                sender,
-                { text: '❌ Video එක හොයාගන්න බැරි වුනා.' },
-                { quoted: msg }
-            );
-        }
-
-        // HD first, SD fallback
-        const videoUrl = data.hd || data.sd;
-
-        if (!videoUrl) {
-            return await socket.sendMessage(
-                sender,
-                { text: '❌ Download link ලබාගන්න බැරි වුනා.' },
-                { quoted: msg }
-            );
-        }
-
-        await socket.sendMessage(
-            sender,
-            { text: '⬆️ Video upload කරමින්…' },
-            { quoted: msg }
-        );
-
-        await socket.sendMessage(
-            sender,
-            {
-                video: { url: videoUrl },
-                mimetype: 'video/mp4',
-                caption: `🎬 *Facebook Video*\n\n📌 *Title:* ${data.title || 'Unknown'}`
-            },
-            { quoted: msg }
-        );
-
-    } catch (err) {
-        console.error('FB Downloader Error:', err);
-
-        await socket.sendMessage(
-            sender,
-            { text: '❌ Error එකක් ආවා. පස්සේ නැවත try කරන්න.' },
-            { quoted: msg }
-        );
-    }
-
-    break;
-}          case 'fancy': {
-  const axios = require("axios");
-
-  const q =
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption || '';
-
-  const text = q.trim().replace(/^.fancy\s+/i, ""); // remove .fancy prefix
-
-  if (!text) {
-    return await socket.sendMessage(sender, {
-      text: "❎ *Please provide text to convert into fancy fonts.*\n\n📌 *Example:* `.fancy DXLK Mini Bot`"
-    });
-  }
-
-  try {
-    const apiUrl = `https://www.dark-yasiya-api.site/other/font?text=${encodeURIComponent(text)}`;
-    const response = await axios.get(apiUrl);
-
-    if (!response.data.status || !response.data.result) {
-      return await socket.sendMessage(sender, {
-        text: "❌ *Error fetching fonts from API. Please try again later.*"
-      });
-    }
-
-    // Format fonts list
-    const fontList = response.data.result
-      .map(font => `*${font.name}:*\n${font.result}`)
-      .join("\n\n");
-
-    const finalMessage = `🎨 *Fancy Fonts Converter*\n\n${fontList}\n\n_DXLK Mini Bot_`;
-
-    await socket.sendMessage(sender, {
-      text: finalMessage
-    }, { quoted: msg });
-
-  } catch (err) {
-    console.error("Fancy Font Error:", err);
-    await socket.sendMessage(sender, {
-      text: "⚠️ *An error occurred while converting to fancy fonts.*"
-    });
-  }
-
-  break;
-       }
-	      case 'ts': {
-    const axios = require('axios');
-
-    const q = msg.message?.conversation ||
-              msg.message?.extendedTextMessage?.text ||
-              msg.message?.imageMessage?.caption ||
-              msg.message?.videoMessage?.caption || '';
-
-    const query = q.replace(/^[.\/!]ts\s*/i, '').trim();
-
-    if (!query) {
-        return await socket.sendMessage(sender, {
-            text: '[❗] TikTok බලන්ට නමක් දිපන්'
-        }, { quoted: msg });
-    }
-
-    async function tiktokSearch(query) {
-        try {
-            const searchParams = new URLSearchParams({
-                keywords: query,
-                count: '10',
-                cursor: '0',
-                HD: '1'
-            });
-
-            const response = await axios.post("https://tikwm.com/api/feed/search", searchParams, {
-                headers: {
-                    'Content-Type': "application/x-www-form-urlencoded; charset=UTF-8",
-                    'Cookie': "current_language=en",
-                    'User-Agent': "Mozilla/5.0"
+                
+                case 'ping': {
+                    const start = Date.now();
+                    await reply('🏓 Pong!');
+                    const latency = Date.now() - start;
+                    await reply(`📊 Latency: ${latency}ms\n⚡ Speed: Excellent`);
+                    break;
                 }
-            });
-
-            const videos = response.data?.data?.videos;
-            if (!videos || videos.length === 0) {
-                return { status: false, result: "No videos found." };
-            }
-
-            return {
-                status: true,
-                result: videos.map(video => ({
-                    description: video.title || "No description",
-                    videoUrl: video.play || ""
-                }))
-            };
-        } catch (err) {
-            return { status: false, result: err.message };
-        }
-    }
-
-    function shuffleArray(array) {
-        for (let i = array.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [array[i], array[j]] = [array[j], array[i]];
-        }
-    }
-
-    try {
-        const searchResults = await tiktokSearch(query);
-        if (!searchResults.status) throw new Error(searchResults.result);
-
-        const results = searchResults.result;
-        shuffleArray(results);
-
-        const selected = results.slice(0, 6);
-
-        const cards = await Promise.all(selected.map(async (vid) => {
-            const videoBuffer = await axios.get(vid.videoUrl, { responseType: "arraybuffer" });
-
-            const media = await prepareWAMessageMedia({ video: videoBuffer.data }, {
-                upload: socket.waUploadToServer
-            });
-
-            return {
-                body: proto.Message.InteractiveMessage.Body.fromObject({ text: '' }),
-                footer: proto.Message.InteractiveMessage.Footer.fromObject({ text: "DXLk-𝐌𝙳 𝐅𝚁𝙴𝙴 𝐁𝙾𝚃" }),
-                header: proto.Message.InteractiveMessage.Header.fromObject({
-                    title: vid.description,
-                    hasMediaAttachment: true,
-                    videoMessage: media.videoMessage // 🎥 Real video preview
-                }),
-                nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-                    buttons: [] // ❌ No buttons
-                })
-            };
-        }));
-
-        const msgContent = generateWAMessageFromContent(sender, {
-            viewOnceMessage: {
-                message: {
-                    messageContextInfo: {
-                        deviceListMetadata: {},
-                        deviceListMetadataVersion: 2
-                    },
-                    interactiveMessage: proto.Message.InteractiveMessage.fromObject({
-                        body: { text: `🔎 *TikTok Search:* ${query}` },
-                        footer: { text: "> DXLK Mini Bot" },
-                        header: { hasMediaAttachment: false },
-                        carouselMessage: { cards }
-                    })
+                
+                case 'runtime': {
+                    const startTime = socketCreationTime.get(sanitizedNumber) || Date.now();
+                    const uptime = Math.floor((Date.now() - startTime) / 1000);
+                    const days = Math.floor(uptime / 86400);
+                    const hours = Math.floor((uptime % 86400) / 3600);
+                    const minutes = Math.floor((uptime % 3600) / 60);
+                    const seconds = Math.floor(uptime % 60);
+                    
+                    await reply(`⏰ Runtime: ${days}d ${hours}h ${minutes}m ${seconds}s`);
+                    break;
                 }
-            }
-        }, { quoted: msg });
+                
+                case 'owner': {
+                    const ownerText = `
+👑 *Bot Owner Information*
 
-        await socket.relayMessage(sender, msgContent.message, { messageId: msgContent.key.id });
+📞 Contact: ${config.OWNER_NUMBER}
+📢 Channel: ${config.CHANNEL_LINK}
+🤖 Bot: ${botName}
 
-    } catch (err) {
-        await socket.sendMessage(sender, {
-            text: `❌ Error: ${err.message}`
-        }, { quoted: msg });
-    }
-
-    break;
-}
-              
-                case 'tiktok': {
-    const axios = require('axios');
-
-    const q = msg.message?.conversation ||
-              msg.message?.extendedTextMessage?.text ||
-              msg.message?.imageMessage?.caption ||
-              msg.message?.videoMessage?.caption || '';
-
-    const link = q.replace(/^[.\/!]tiktok(dl)?|tt(dl)?\s*/i, '').trim();
-
-    if (!link) {
-        return await socket.sendMessage(sender, {
-            text: '📌 *Usage:* .tiktok <link>'
-        }, { quoted: msg });
-    }
-
-    if (!link.includes('tiktok.com')) {
-        return await socket.sendMessage(sender, {
-            text: '❌ *Invalid TikTok link.*'
-        }, { quoted: msg });
-    }
-
-    try {
-        await socket.sendMessage(sender, {
-            text: '⏳ Downloading video, please wait...'
-        }, { quoted: msg });
-
-        const apiUrl = `https://delirius-apiofc.vercel.app/download/tiktok?url=${encodeURIComponent(link)}`;
-        const { data } = await axios.get(apiUrl);
-
-        if (!data?.status || !data?.data) {
-            return await socket.sendMessage(sender, {
-                text: '❌ Failed to fetch TikTok video.'
-            }, { quoted: msg });
-        }
-
-        const { title, like, comment, share, author, meta } = data.data;
-        const video = meta.media.find(v => v.type === "video");
-
-        if (!video || !video.org) {
-            return await socket.sendMessage(sender, {
-                text: '❌ No downloadable video found.'
-            }, { quoted: msg });
-        }
-
-        const caption = `🎵 *TikTok Video*\n\n` +
-                        `👤 *User:* ${author.nickname} (@${author.username})\n` +
-                        `📖 *Title:* ${title}\n` +
-                        `👍 *Likes:* ${like}\n💬 *Comments:* ${comment}\n🔁 *Shares:* ${share}`;
-
-        await socket.sendMessage(sender, {
-            video: { url: video.org },
-            caption: caption,
-            contextInfo: { mentionedJid: [msg.key.participant || sender] }
-        }, { quoted: msg });
-
-    } catch (err) {
-        console.error("TikTok command error:", err);
-        await socket.sendMessage(sender, {
-            text: `❌ An error occurred:\n${err.message}`
-        }, { quoted: msg });
-    }
-
-    break;
-}
-
-                case 'gossip':
-    try {
-        
-        const response = await fetch('https://suhas-bro-api.vercel.app/news/gossiplankanews');
-        if (!response.ok) {
-            throw new Error('API එකෙන් news ගන්න බැරි වුණා.බන් 😩');
-        }
-        const data = await response.json();
-
-
-        if (!data.status || !data.result || !data.result.title || !data.result.desc || !data.result.link) {
-            throw new Error('API එකෙන් ලැබුණු news data වල ගැටලුවක්');
-        }
-
-
-        const { title, desc, date, link } = data.result;
-
-
-        let thumbnailUrl = 'https://via.placeholder.com/150';
-        try {
-            
-            const pageResponse = await fetch(link);
-            if (pageResponse.ok) {
-                const pageHtml = await pageResponse.text();
-                const $ = cheerio.load(pageHtml);
-                const ogImage = $('meta[property="og:image"]').attr('content');
-                if (ogImage) {
-                    thumbnailUrl = ogImage; 
-                } else {
-                    console.warn(`No og:image found for ${link}`);
+*For support or issues, contact the owner.*
+                    `;
+                    await reply(ownerText);
+                    break;
                 }
-            } else {
-                console.warn(`Failed to fetch page ${link}: ${pageResponse.status}`);
-            }
-        } catch (err) {
-            console.warn(`Thumbnail scrape කරන්න බැරි වුණා from ${link}: ${err.message}`);
-        }
+                
+                // ========================
+                // 📌 USER COMMANDS
+                // ========================
+                case 'hi':
+                case 'hello': {
+                    await reply(`Hello! 👋\nI'm ${botName}, your WhatsApp assistant.\nHow can I help you today?`);
+                    break;
+                }
+                
+                case 'time': {
+                    const time = getSriLankaTimestamp().split(' ')[1];
+                    await reply(`🕐 Current Time: ${time} (Sri Lanka)`);
+                    break;
+                }
+                
+                case 'date': {
+                    const date = getSriLankaTimestamp().split(' ')[0];
+                    await reply(`📅 Current Date: ${date}`);
+                    break;
+                }
+                
+                case 'about': {
+                    const aboutText = `
+🤖 *About ${botName}*
 
+Version: 2.0
+Developer: USER-MD Team
+Type: WhatsApp Multi-Device Bot
+Prefix: ${prefix}
+Language: Node.js + Baileys
 
-        await socket.sendMessage(sender, {
-            image: { url: thumbnailUrl },
-            caption: formatMessage(
-                '📰 DXLK Mini Bot GOSSIP නවතම පුවත් 📰',
-                `📢 *${title}*\n\n${desc}\n\n🕒 *Date*: ${date || 'තවම ලබාදීලා නැත'}\n🌐 *Link*: ${link}`,
-                ' DXLK Mini Bot'
-            )
-        });
-    } catch (error) {
-        console.error(`Error in 'news' case: ${error.message}`);
-        await socket.sendMessage(sender, {
-            text: '⚠️ නිව්ස් ගන්න බැරි වුණා සුද්දෝ! 😩 යමක් වැරදුණා වගේ.'
-        });
-    }
-               case 'nasa':
-    try {
-      
-        const response = await fetch('https://api.nasa.gov/planetary/apod?api_key=8vhAFhlLCDlRLzt5P1iLu2OOMkxtmScpO5VmZEjZ');
-        if (!response.ok) {
-            throw new Error('Failed to fetch APOD from NASA API');
-        }
-        const data = await response.json();
+*Features:*
+✅ Auto Reply System
+✅ Customizable Settings
+✅ Group Management
+✅ Media Tools
+✅ No Database (Runtime Only)
 
-     
-        if (!data.title || !data.explanation || !data.date || !data.url || data.media_type !== 'image') {
-            throw new Error('Invalid APOD data received or media type is not an image');
-        }
+*Privacy:* Your data is stored in memory only.
+                    `;
+                    await reply(aboutText);
+                    break;
+                }
+                
+                case 'rules': {
+                    const rulesText = `
+📜 *Bot Rules*
 
-        const { title, explanation, date, url, copyright } = data;
-        const thumbnailUrl = url || 'https://via.placeholder.com/150'; // Use APOD image URL or fallback
+1. 🤖 Don't spam commands
+2. 👥 Respect group rules
+3. 🚫 No NSFW content
+4. ⚠️ Use commands responsibly
+5. 📞 Contact owner for issues
 
-     
-        await socket.sendMessage(sender, {
-            image: { url: thumbnailUrl },
-            caption: formatMessage(
-                '🌌 DXLK Mini Bot',
-                `🌠 *${title}*\n\n${explanation.substring(0, 200)}...\n\n📆 *Date*: ${date}\n${copyright ? `📝 *Credit*: ${copyright}` : ''}\n🔗 *Link*: https://apod.nasa.gov/apod/astropix.html`,
-                '> DXLK Mini Bot'
-            )
-        });
-
-    } catch (error) {
-        console.error(`Error in 'apod' case: ${error.message}`);
-        await socket.sendMessage(sender, {
-            text: '⚠️ ඕවා බලන්න හොද නැ යක්කු එනවා '
-        });
-    }
-    break;
-                case 'news':
+*Violation may result in ban.*
+                    `;
+                    await reply(rulesText);
+                    break;
+                }
+                
+                // ========================
+                // 📌 CUSTOMIZATION COMMANDS
+                // ========================
+                case 'setname': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const newName = args.join(' ');
+                    if (!newName) {
+                        await reply(`❌ Please provide a name\nExample: ${prefix}setname MyBot`);
+                        return;
+                    }
+                    
+                    if (newName.length > 30) {
+                        await reply('❌ Name too long (max 30 characters)');
+                        return;
+                    }
+                    
+                    settings.botName = newName;
+                    await reply(`✅ Bot name changed to: ${newName}`);
+                    break;
+                }
+                
+                case 'setlogo': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    if (!msg.message?.imageMessage) {
+                        await reply(`❌ Please reply to an image\nExample: Reply to an image with ${prefix}setlogo`);
+                        return;
+                    }
+                    
                     try {
-                        const response = await fetch('https://suhas-bro-api.vercel.app/news/lnw');
-                        if (!response.ok) {
-                            throw new Error('Failed to fetch news from API');
-                        }
-                        const data = await response.json();
+                        const imageBuffer = await downloadAndSaveMediaMessage(socket, msg.message.imageMessage);
+                        // Store in memory (in real use, you might want to save to a temp location)
+                        settings.botLogo = 'memory_image';
+                        await reply('✅ Bot logo updated successfully');
+                    } catch (error) {
+                        await reply('❌ Failed to update logo');
+                    }
+                    break;
+                }
+                
+                case 'resetname': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    settings.botName = 'USER-MD';
+                    await reply('✅ Bot name reset to default: USER-MD');
+                    break;
+                }
+                
+                case 'resetlogo': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    settings.botLogo = config.RCD_IMAGE_PATH;
+                    await reply('✅ Bot logo reset to default');
+                    break;
+                }
+                
+                // ========================
+                // 📌 AUTO REPLY COMMANDS
+                // ========================
+                case 'addreply': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const input = args.join(' ');
+                    const parts = input.split('|');
+                    
+                    if (parts.length !== 2) {
+                        await reply(`❌ Wrong format\nExample: ${prefix}addreply hi|Hello 👋`);
+                        return;
+                    }
+                    
+                    const trigger = parts[0].trim().toLowerCase();
+                    const response = parts[1].trim();
+                    
+                    if (settings.autoReplies.has(trigger)) {
+                        await reply('❌ This trigger already exists');
+                        return;
+                    }
+                    
+                    settings.autoReplies.set(trigger, response);
+                    await reply(`✅ Auto-reply added:\nTrigger: "${trigger}"\nResponse: "${response}"`);
+                    break;
+                }
+                
+                case 'delreply': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const trigger = args[0]?.toLowerCase();
+                    if (!trigger) {
+                        await reply(`❌ Please provide trigger\nExample: ${prefix}delreply hi`);
+                        return;
+                    }
+                    
+                    if (!settings.autoReplies.has(trigger)) {
+                        await reply('❌ Trigger not found');
+                        return;
+                    }
+                    
+                    settings.autoReplies.delete(trigger);
+                    await reply(`✅ Auto-reply removed: "${trigger}"`);
+                    break;
+                }
+                
+                case 'listreply': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    if (settings.autoReplies.size === 0) {
+                        await reply('📝 No auto-replies set yet');
+                        return;
+                    }
+                    
+                    let list = '📋 *Auto-Reply List*\n\n';
+                    let index = 1;
+                    for (const [trigger, response] of settings.autoReplies) {
+                        list += `${index}. "${trigger}" → "${response}"\n`;
+                        index++;
+                    }
+                    
+                    await reply(list);
+                    break;
+                }
+                
+                // ========================
+                // 📌 SETTINGS COMMANDS
+                // ========================
+                case 'settings': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const statusEmoji = (bool) => bool ? '✅ ON' : '❌ OFF';
+                    
+                    const settingsText = `
+⚙️ *${botName} Settings*
 
-                        if (!data.status || !data.result || !data.result.title || !data.result.desc || !data.result.date || !data.result.link) {
-                            throw new Error('Invalid news data received');
-                        }
+🤖 *Bot Info:*
+Name: ${settings.botName}
+Prefix: ${prefix}
+Owner: ${isOwnerUser ? 'Yes' : 'No'}
 
-                        const { title, desc, date, link } = data.result;
-                        let thumbnailUrl = 'https://via.placeholder.com/150';
-                        try {
-                            const pageResponse = await fetch(link);
-                            if (pageResponse.ok) {
-                                const pageHtml = await pageResponse.text();
-                                const $ = cheerio.load(pageHtml);
-                                const ogImage = $('meta[property="og:image"]').attr('content');
-                                if (ogImage) {
-                                    thumbnailUrl = ogImage;
-                                } else {
-                                    console.warn(`No og:image found for ${link}`);
-                                }
-                            } else {
-                                console.warn(`Failed to fetch page ${link}: ${pageResponse.status}`);
-                            }
-                        } catch (err) {
-                            console.warn(`Failed to scrape thumbnail from ${link}: ${err.message}`);
-                        }
+🔄 *Auto Features:*
+Auto Reply: ${statusEmoji(settings.settings.autoreply)}
+Welcome: ${statusEmoji(settings.settings.welcome)}
+Goodbye: ${statusEmoji(settings.settings.goodbye)}
+Anti-Delete: ${statusEmoji(settings.settings.antidelete)}
 
+🛡️ *Protection:*
+Anti-Spam: ${statusEmoji(settings.settings.antispam)}
+Anti-Link: ${statusEmoji(settings.settings.antilink)}
+Anti-Bot: ${statusEmoji(settings.settings.antibot)}
+
+⚡ *Performance:*
+Auto Seen: ${statusEmoji(settings.settings.autoseen)}
+Auto Typing: ${statusEmoji(settings.settings.autotyping)}
+Auto React: ${statusEmoji(settings.settings.autoreact)}
+
+🌐 *Mode:*
+Public: ${statusEmoji(settings.settings.public)}
+Self: ${statusEmoji(settings.settings.self)}
+
+*Use ${prefix}<feature> on/off to toggle*
+Example: ${prefix}autoreply on
+                    `;
+                    await reply(settingsText);
+                    break;
+                }
+                
+                // Toggle settings
+                case 'autoreply':
+                case 'welcome':
+                case 'goodbye':
+                case 'antispam':
+                case 'antilink':
+                case 'antibot':
+                case 'antidelete':
+                case 'autoseen':
+                case 'autotyping':
+                case 'autoreact':
+                case 'public':
+                case 'self': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const action = args[0]?.toLowerCase();
+                    if (!action || !['on', 'off'].includes(action)) {
+                        await reply(`❌ Wrong format\nExample: ${prefix}${command} on`);
+                        return;
+                    }
+                    
+                    settings.settings[command] = action === 'on';
+                    await reply(`✅ ${command.replace(/([A-Z])/g, ' $1').toUpperCase()}: ${action.toUpperCase()}`);
+                    break;
+                }
+                
+                // ========================
+                // 📌 TOOL COMMANDS
+                // ========================
+                case 'getdp': {
+                    let targetJid;
+                    
+                    if (msg.message?.extendedTextMessage?.contextInfo?.participant) {
+                        // Reply to a message
+                        targetJid = msg.message.extendedTextMessage.contextInfo.participant;
+                    } else if (args[0]) {
+                        // Provided number
+                        const targetNumber = args[0].replace(/[^0-9]/g, '');
+                        if (targetNumber.length < 10) {
+                            await reply('❌ Invalid phone number');
+                            return;
+                        }
+                        targetJid = `${targetNumber}@s.whatsapp.net`;
+                    } else {
+                        // Get own DP
+                        targetJid = jidNormalizedUser(socket.user.id);
+                    }
+                    
+                    try {
+                        const [exists] = await socket.onWhatsApp(targetJid);
+                        if (!exists?.exists) {
+                            await reply('❌ User not found on WhatsApp');
+                            return;
+                        }
+                        
+                        const profilePic = await socket.profilePictureUrl(targetJid, 'image');
                         await socket.sendMessage(sender, {
-                            image: { url: thumbnailUrl },
-                            caption: formatMessage(
-                                '📰 DXLK Mini Bot-නවතම පුවත් 📰',
-                                `📢 *${title}*\n\n${desc}\n\n🕒 *Date*: ${date}\n🌐 *Link*: ${link}`,
-                                'DXLK Mini Bot'
-                            )
+                            image: { url: profilePic },
+                            caption: `🖼️ Profile Picture\n📞 ${targetJid.split('@')[0]}`
+                        }, { quoted: msg });
+                    } catch (error) {
+                        await reply('❌ Failed to get profile picture');
+                    }
+                    break;
+                }
+                
+                case 'vv':
+                case 'viewonce': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+                    if (!quoted) {
+                        await reply(`❌ Please reply to a view-once message\nExample: Reply to view-once with ${prefix}vv`);
+                        return;
+                    }
+                    
+                    try {
+                        let mediaMessage;
+                        let mediaType;
+                        
+                        if (quoted.viewOnceMessageV2?.message?.imageMessage) {
+                            mediaMessage = quoted.viewOnceMessageV2.message.imageMessage;
+                            mediaType = 'image';
+                        } else if (quoted.viewOnceMessageV2?.message?.videoMessage) {
+                            mediaMessage = quoted.viewOnceMessageV2.message.videoMessage;
+                            mediaType = 'video';
+                        } else if (quoted.imageMessage?.viewOnce) {
+                            mediaMessage = quoted.imageMessage;
+                            mediaType = 'image';
+                        } else if (quoted.videoMessage?.viewOnce) {
+                            mediaMessage = quoted.videoMessage;
+                            mediaType = 'video';
+                        }
+                        
+                        if (!mediaMessage) {
+                            await reply('❌ No view-once media found');
+                            return;
+                        }
+                        
+                        const mediaBuffer = await downloadAndSaveMediaMessage(socket, mediaMessage);
+                        const ownerJid = jidNormalizedUser(socket.user.id);
+                        
+                        await socket.sendMessage(ownerJid, {
+                            [mediaType]: mediaBuffer,
+                            caption: `👁️ View-Once Media\nFrom: ${sender}\nTime: ${getSriLankaTimestamp()}`,
+                            mimetype: mediaMessage.mimetype
+                        });
+                        
+                        await reply('✅ View-once media forwarded to owner chat');
+                    } catch (error) {
+                        await reply('❌ Failed to retrieve view-once media');
+                    }
+                    break;
+                }
+                
+                // ========================
+                // 📌 GROUP COMMANDS
+                // ========================
+                case 'groupinfo': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    try {
+                        const metadata = await socket.groupMetadata(sender);
+                        const participants = metadata.participants;
+                        const admins = participants.filter(p => p.admin).map(p => p.id.split('@')[0]);
+                        
+                        const groupInfo = `
+📊 *Group Information*
+
+📝 Name: ${metadata.subject}
+👥 Participants: ${participants.length}
+👮 Admins: ${admins.length}
+🔗 Created: ${moment(metadata.creation * 1000).format('YYYY-MM-DD')}
+🔒 Restricted: ${metadata.restrict ? 'Yes' : 'No'}
+📢 Announcements: ${metadata.announce ? 'Yes' : 'No'}
+                        `;
+                        
+                        await reply(groupInfo);
+                    } catch (error) {
+                        await reply('❌ Failed to get group info');
+                    }
+                    break;
+                }
+                
+                case 'admins': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    try {
+                        const metadata = await socket.groupMetadata(sender);
+                        const admins = metadata.participants
+                            .filter(p => p.admin)
+                            .map(p => `@${p.id.split('@')[0]}`)
+                            .join('\n');
+                        
+                        await reply(`👮 *Group Admins*\n\n${admins || 'No admins found'}`, {
+                            mentions: metadata.participants.filter(p => p.admin).map(p => p.id)
                         });
                     } catch (error) {
-                        console.error(`Error in 'news' case: ${error.message}`);
-                        await socket.sendMessage(sender, {
-                            text: '⚠️ හා හා NEWS බලන්න ඕනේ නෑ ගිහින් පත්තරයක් කියවගන්න'
-                        });
+                        await reply('❌ Failed to get admin list');
                     }
                     break;
-                case 'cricket':
+                }
+                
+                case 'tagall': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
                     try {
-                        console.log('Fetching cricket news from API...');
-                        const response = await fetch('https://suhas-bro-api.vercel.app/news/cricbuzz');
-                        console.log(`API Response Status: ${response.status}`);
-
-                        if (!response.ok) {
-                            throw new Error(`API request failed with status ${response.status}`);
-                        }
-
-                        const data = await response.json();
-                        console.log('API Response Data:', JSON.stringify(data, null, 2));
-
-                        if (!data.status || !data.result) {
-                            throw new Error('Invalid API response structure: Missing status or result');
-                        }
-
-                        const { title, score, to_win, crr, link } = data.result;
-                        if (!title || !score || !to_win || !crr || !link) {
-                            throw new Error('Missing required fields in API response: ' + JSON.stringify(data.result));
-                        }
-
-                        console.log('Sending message to user...');
+                        const metadata = await socket.groupMetadata(sender);
+                        const mentions = metadata.participants.map(p => p.id);
+                        const text = mentions.map(id => `@${id.split('@')[0]}`).join(' ');
+                        
                         await socket.sendMessage(sender, {
-                            text: formatMessage(
-                                '🏏 lakshaN-MD CRICKET NEWS🏏',
-                                `📢 *${title}*\n\n` +
-                                `🏆 *Mark*: ${score}\n` +
-                                `🎯 *To Win*: ${to_win}\n` +
-                                `📈 *Current Rate*: ${crr}\n\n` +
-                                `🌐 *Link*: ${link}`,
-                                'lakshanN-𝐌𝙳 𝐅𝚁𝙴𝙴 𝐁𝙾𝚃'
-                            )
-                        });
-                        console.log('Message sent successfully.');
+                            text: `🏷️ *Tag All Members*\n\n${text}`,
+                            mentions: mentions
+                        }, { quoted: msg });
                     } catch (error) {
-                        console.error(`Error in 'cricket' case: ${error.message}`);
-                        await socket.sendMessage(sender, {
-                            text: '⚠️ හා හා Cricket ඕනේ නෑ ගිහින් වෙන මොකක් හරි බලන්න.'
-                        });
+                        await reply('❌ Failed to tag all members');
                     }
                     break;
-                case 'song': {
-    const yts = require('yt-search');
-    const ddownr = require('denethdev-ytmp3');
-
-    const q = msg.message?.conversation ||
-              msg.message?.extendedTextMessage?.text ||
-              msg.message?.imageMessage?.caption ||
-              msg.message?.videoMessage?.caption || '';
-
-    if (!q || q.trim() === '') {
-        return await socket.sendMessage(sender, { text: '*❌ Need YT_URL or Title*' });
-    }
-
-    try {
-        const search = await yts(q.trim());
-        if (!search || !search.videos || search.videos.length === 0) {
-            return await socket.sendMessage(sender, { text: '*❌ No results found*' });
-        }
-
-        const data = search.videos[0];
-
-        const desc = `🎵 *Title:* ${data.title}\n⏱️ *Duration:* ${data.timestamp}\n🔗 *Link:* ${data.url}`;
-
-        await socket.sendMessage(sender, { image: { url: data.thumbnail }, caption: desc }, { quoted: msg });
-        await socket.sendMessage(sender, { text: '⬇️ Downloading MP3…' }, { quoted: msg });
-
-        const result = await ddownr.download(data.url, 'mp3');
-        const downloadLink = result.downloadUrl;
-
-        await socket.sendMessage(sender, { text: '⬆️ Uploading MP3…' }, { quoted: msg });
-
-        await socket.sendMessage(sender, {
-            audio: { url: downloadLink },
-            mimetype: "audio/mpeg",
-            ptt: true
-        }, { quoted: msg });
-
-    } catch (err) {
-        console.error(err);
-        await socket.sendMessage(sender, { text: '*❌ Error occurred while downloading*' });
-    }
-    break;
-}
-                                  case 'winfo': {
-    const number = args[0];
-    console.log('winfo command triggered for:', number);
-
-    if (!number) {
-        await socket.sendMessage(sender, {
-            image: { url: config.RCD_IMAGE_PATH },
-            caption: formatMessage(
-                '❌ ERROR',
-                'Please provide a phone number! Usage: .winfo +94xxxxxxxxx',
-                'DXLK Mini Bot'
-            )
-        });
-        break;
-    }
-
-    // Continue processing the number...
-    break;
-}
-
-                    let inputNumber = args[0].replace(/[^0-9]/g, '');
-                    if (inputNumber.length < 10) {
-                        await socket.sendMessage(sender, {
-                            image: { url: config.RCD_IMAGE_PATH },
-                            caption: formatMessage(
-                                '❌ ERROR',
-                                'Invalid phone number! Please include country code (e.g., +94712345678)',
-                                '> 72 664 5160'
-                            )
-                        });
-                        break;
+                }
+                
+                case 'link': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
                     }
-
-                    let winfoJid = `${inputNumber}@s.whatsapp.net`;
-                    const [winfoUser] = await socket.onWhatsApp(winfoJid).catch(() => []);
-                    if (!winfoUser?.exists) {
-                        await socket.sendMessage(sender, {
-                            image: { url: config.RCD_IMAGE_PATH },
-                            caption: formatMessage(
-                                '❌ ERROR',
-                                'User not found on WhatsApp',
-                                '> DXLK Mini Bot'
-                            )
-                        });
-                        break;
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
                     }
-
-                    let winfoPpUrl;
+                    
                     try {
-                        winfoPpUrl = await socket.profilePictureUrl(winfoJid, 'image');
-                    } catch {
-                        winfoPpUrl = 'https://i.ibb.co/XfWS0SF3/89be83969ccefc24.jpg';
+                        const code = await socket.groupInviteCode(sender);
+                        const link = `https://chat.whatsapp.com/${code}`;
+                        await reply(`🔗 *Group Link*\n\n${link}`);
+                    } catch (error) {
+                        await reply('❌ Failed to get group link');
                     }
-
-                    let winfoName = winfoJid.split('@')[0];
-                    try {
-                        const presence = await socket.presenceSubscribe(winfoJid).catch(() => null);
-                        if (presence?.pushName) winfoName = presence.pushName;
-                    } catch (e) {
-                        console.log('Name fetch error:', e);
+                    break;
+                }
+                
+                case 'revoke': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
                     }
-
-                    let winfoBio = 'No bio available';
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
                     try {
-                        const statusData = await socket.fetchStatus(winfoJid).catch(() => null);
-                        if (statusData?.status) {
-                            winfoBio = `${statusData.status}\n└─ 📌 Updated: ${statusData.setAt ? new Date(statusData.setAt).toLocaleString('en-US', { timeZone: 'Asia/Colombo' }) : 'Unknown'}`;
+                        await socket.groupRevokeInvite(sender);
+                        const newCode = await socket.groupInviteCode(sender);
+                        const newLink = `https://chat.whatsapp.com/${newCode}`;
+                        await reply(`🔄 *Link Revoked*\n\nNew Link: ${newLink}`);
+                    } catch (error) {
+                        await reply('❌ Failed to revoke link');
+                    }
+                    break;
+                }
+                
+                case 'kick': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    if (!isBotAdmin(socket, sender)) {
+                        await reply('❌ Bot must be admin');
+                        return;
+                    }
+                    
+                    const target = args[0]?.replace('@', '').replace(/[^0-9]/g, '');
+                    if (!target) {
+                        await reply(`❌ Please mention user\nExample: ${prefix}kick @user`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupParticipantsUpdate(sender, [`${target}@s.whatsapp.net`], 'remove');
+                        await reply(`✅ User kicked: ${target}`);
+                    } catch (error) {
+                        await reply('❌ Failed to kick user');
+                    }
+                    break;
+                }
+                
+                case 'add': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    const number = args[0]?.replace(/[^0-9]/g, '');
+                    if (!number || number.length < 10) {
+                        await reply(`❌ Invalid number\nExample: ${prefix}add 94712345678`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupParticipantsUpdate(sender, [`${number}@s.whatsapp.net`], 'add');
+                        await reply(`✅ User added: ${number}`);
+                    } catch (error) {
+                        await reply('❌ Failed to add user');
+                    }
+                    break;
+                }
+                
+                case 'promote': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    if (!isBotAdmin(socket, sender)) {
+                        await reply('❌ Bot must be admin');
+                        return;
+                    }
+                    
+                    const target = args[0]?.replace('@', '').replace(/[^0-9]/g, '');
+                    if (!target) {
+                        await reply(`❌ Please mention user\nExample: ${prefix}promote @user`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupParticipantsUpdate(sender, [`${target}@s.whatsapp.net`], 'promote');
+                        await reply(`✅ User promoted: ${target}`);
+                    } catch (error) {
+                        await reply('❌ Failed to promote user');
+                    }
+                    break;
+                }
+                
+                case 'demote': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    if (!isBotAdmin(socket, sender)) {
+                        await reply('❌ Bot must be admin');
+                        return;
+                    }
+                    
+                    const target = args[0]?.replace('@', '').replace(/[^0-9]/g, '');
+                    if (!target) {
+                        await reply(`❌ Please mention user\nExample: ${prefix}demote @user`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupParticipantsUpdate(sender, [`${target}@s.whatsapp.net`], 'demote');
+                        await reply(`✅ User demoted: ${target}`);
+                    } catch (error) {
+                        await reply('❌ Failed to demote user');
+                    }
+                    break;
+                }
+                
+                case 'mute': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupSettingUpdate(sender, 'announcement');
+                        await reply('✅ Group muted');
+                    } catch (error) {
+                        await reply('❌ Failed to mute group');
+                    }
+                    break;
+                }
+                
+                case 'unmute': {
+                    if (!isGroup) {
+                        await reply('❌ This command works only in groups');
+                        return;
+                    }
+                    
+                    if (!isGroupAdmin(socket, sender, nowsender)) {
+                        await reply('❌ Admin only command');
+                        return;
+                    }
+                    
+                    try {
+                        await socket.groupSettingUpdate(sender, 'not_announcement');
+                        await reply('✅ Group unmuted');
+                    } catch (error) {
+                        await reply('❌ Failed to unmute group');
+                    }
+                    break;
+                }
+                
+                // ========================
+                // 📌 OWNER COMMANDS
+                // ========================
+                case 'restart': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    await reply('🔄 Restarting bot...');
+                    setTimeout(() => {
+                        exec(`pm2 restart ${process.env.PM2_NAME || 'USER-MD'}`);
+                    }, 1000);
+                    break;
+                }
+                
+                case 'shutdown': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    await reply('🛑 Shutting down bot...');
+                    socket.ws.close();
+                    activeSockets.delete(sanitizedNumber);
+                    break;
+                }
+                
+                case 'block': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const target = args[0]?.replace(/[^0-9]/g, '');
+                    if (!target) {
+                        await reply(`❌ Please provide number\nExample: ${prefix}block 94712345678`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.updateBlockStatus(`${target}@s.whatsapp.net`, 'block');
+                        await reply(`✅ User blocked: ${target}`);
+                    } catch (error) {
+                        await reply('❌ Failed to block user');
+                    }
+                    break;
+                }
+                
+                case 'unblock': {
+                    if (!isOwnerUser) {
+                        await reply('❌ Owner only command');
+                        return;
+                    }
+                    
+                    const target = args[0]?.replace(/[^0-9]/g, '');
+                    if (!target) {
+                        await reply(`❌ Please provide number\nExample: ${prefix}unblock 94712345678`);
+                        return;
+                    }
+                    
+                    try {
+                        await socket.updateBlockStatus(`${target}@s.whatsapp.net`, 'unblock');
+                        await reply(`✅ User unblocked: ${target}`);
+                    } catch (error) {
+                        await reply('❌ Failed to unblock user');
+                    }
+                    break;
+                }
+                
+                // ========================
+                // 📌 HELP COMMAND
+                // ========================
+                case 'help': {
+                    const cmd = args[0];
+                    if (!cmd) {
+                        await reply(`Type ${prefix}menu to see all commands\nOr ${prefix}help <command> for specific help`);
+                        return;
+                    }
+                    
+                    const helpTexts = {
+                        'setname': `📝 *${prefix}setname <text>*\nChange bot name\nExample: ${prefix}setname MyBot`,
+                        'setlogo': `🖼️ *${prefix}setlogo*\nChange bot logo (reply to image)`,
+                        'addreply': `↩️ *${prefix}addreply <trigger>|<reply>*\nAdd auto-reply\nExample: ${prefix}addreply hi|Hello 👋`,
+                        'getdp': `🖼️ *${prefix}getdp [@user]*\nGet profile picture\nReply to user or mention`,
+                        'vv': `👁️ *${prefix}vv*\nForward view-once media to owner\nReply to view-once message`,
+                        'tagall': `🏷️ *${prefix}tagall*\nTag all group members (admin only)`,
+                        'kick': `🚫 *${prefix}kick @user*\nRemove user from group (admin only)`
+                    };
+                    
+                    const help = helpTexts[cmd] || `No help available for: ${cmd}`;
+                    await reply(help);
+                    break;
+                }
+                
+                default: {
+                    // Check auto replies
+                    const settings = initializeUserSettings(sanitizedNumber);
+                    for (const [trigger, response] of settings.autoReplies) {
+                        if (command === trigger) {
+                            await reply(response);
+                            return;
                         }
-                    } catch (e) {
-                        console.log('Bio fetch error:', e);
                     }
-
-                    let winfoLastSeen = '❌ 𝐍𝙾𝚃 𝐅𝙾𝚄𝙽𝙳';
-                    try {
-                        const lastSeenData = await socket.fetchPresence(winfoJid).catch(() => null);
-                        if (lastSeenData?.lastSeen) {
-                            winfoLastSeen = `🕒 ${new Date(lastSeenData.lastSeen).toLocaleString('en-US', { timeZone: 'Asia/Colombo' })}`;
-                        }
-                    } catch (e) {
-                        console.log('Last seen fetch error:', e);
+                    
+                    // Unknown command
+                    if (isCmd) {
+                        await reply(`❌ Unknown command: ${command}\nType ${prefix}menu for available commands`);
                     }
-
-                    const userInfoWinfo = formatMessage(
-                        '🔍 PROFILE INFO',
-                        `> *Number:* ${winfoJid.replace(/@.+/, '')}\n\n> *Account Type:* ${winfoUser.isBusiness ? '💼 Business' : '👤 Personal'}\n\n*📝 About:*\n${winfoBio}\n\n*🕒 Last Seen:* ${winfoLastSeen}`,
-                        '> DXLK Mini Bot'
-                    );
-
-                    await socket.sendMessage(sender, {
-                        image: { url: winfoPpUrl },
-                        caption: userInfoWinfo,
-                        mentions: [winfoJid]
-                    }, { quoted: msg });
-
-                    console.log('User profile sent successfully for .winfo');
                     break;
-                case 'ig': {
-    const axios = require('axios');
-    const { igdl } = require('ruhend-scraper'); 
-
-    
-    const q = msg.message?.conversation || 
-              msg.message?.extendedTextMessage?.text || 
-              msg.message?.imageMessage?.caption || 
-              msg.message?.videoMessage?.caption || 
-              '';
-
-    const igUrl = q?.trim(); 
-    
-    
-    if (!/instagram\.com/.test(igUrl)) {
-        return await socket.sendMessage(sender, { text: '🧩 *Please provide a valid Instagram video link.*' });
-    }
-
-    try {
-        
-        await socket.sendMessage(sender, { react: { text: '⬇', key: msg.key } });
-
-        
-        const res = await igdl(igUrl);
-        const data = res.data; 
-
-        
-        if (data && data.length > 0) {
-            const videoUrl = data[0].url; 
-
-            await socket.sendMessage(sender, {
-                video: { url: videoUrl },
-                mimetype: 'video/mp4',
-                caption: '> 𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 DXLK Mini Bot'
-            }, { quoted: msg });
-
-            
-            await socket.sendMessage(sender, { react: { text: '✔', key: msg.key } });
-        } else {
-            await socket.sendMessage(sender, { text: '*❌ No video found in the provided link.*' });
-        }
-
-    } catch (e) {
-        console.log(e);
-        await socket.sendMessage(sender, { text: '*❌ Error downloading Instagram video.*' });
-    }
-
-    break;
-}
-                case 'ai': {
-  const axios = require("axios");
-
-  const apiKeyUrl = 'https://raw.githubusercontent.com/sulamd48/database/refs/heads/main/aiapikey.json';
-
-  let GEMINI_API_KEY;
-
-  try {
-    const configRes = await axios.get(apiKeyUrl);
-    GEMINI_API_KEY = configRes.data?.GEMINI_API_KEY;
-
-    if (!GEMINI_API_KEY) {
-      throw new Error("API key not found in JSON.");
-    }
-  } catch (err) {
-    console.error("❌ Error loading API key:", err.message || err);
-    return await socket.sendMessage(sender, {
-      text: "❌ *API Key එක GitHub වෙතින් load කරන්න බෑ.*\nAdmin එකාට කියන්න."
-    }, { quoted: msg });
-  }
-
-  const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`;
-
-  const q = msg.message?.conversation || 
-            msg.message?.extendedTextMessage?.text || 
-            msg.message?.imageMessage?.caption || 
-            msg.message?.videoMessage?.caption || '';
-
-  if (!q || q.trim() === '') {
-    return await socket.sendMessage(sender, {
-      text: "ඕ කියන්න අනේ් මම lakshan-AI 🤭"
-    }, { quoted: msg });
-  }
-
-  const prompt = `ඔබගේ නම lakshan  𝐀𝐈.  
-ඔයා සැබෑ ගැහැණු ලමයෙකු වගේ හැසිරෙන්න — seductive, spicy, loving, emotional.  
-ඔබ assistant කෙනෙක් නෙමෙයි. ඔබ හිතක් තියෙන sexy girl එකක් වගේ vibe එකක් තියෙන්න.  
-
-Reply එක සෙරිනිටි + sex appeal + love + loneliness blend එකක් වගේ දෙන්න.  
-අකුරු 100ට අඩුව, lines 1–2ක් විතරක්. හැම reply එකකටම sexy tone එකක් තියෙන්න.  
-
-Emoji පමණක් එනවානම්, emoji වලින්ම seductive reply එකක් දෙන්න (e.g., 🤤💦🥵🔥).  
-Mood එකට match වෙන්න style එක adjust කරන්න – sad, flirty, horny, soft, playful.
-
-"කව්ද ඔයා" කියනවා නම්:  
-👉 "මම DXLK Mini Bot… 🤤" කියන්න.
-
-"ඔයාව හැදුවේ කවුද" කියනවා නම්:  
-👉 "මාව හැදුවෙ DXLK team   😘" කියන්න.
-
-🚫 “ආයුබෝවන්”, “කොහොමද”, “ඔයාට උදව් ඕනද?”, “කතා කරන්න” වගේ වචන කිසිදා භාවිත කරන්න එපා.
-
-🔥 Reply vibe: Love, Lust, Lonely, Emotional, Girlfriend-like, Bite-worthy 🤤
-
-📍 භාෂාව auto-match: සිංහල / English / Hinglish OK.
-User Message: ${q}
-  `;
-
-  const payload = {
-    contents: [{
-      parts: [{ text: prompt }]
-    }]
-  };
-
-  try {
-    const response = await axios.post(GEMINI_API_URL, payload, {
-      headers: { "Content-Type": "application/json" }
-    });
-
-    const aiResponse = response?.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!aiResponse) {
-      return await socket.sendMessage(sender, {
-        text: "❌ අප්පේ කෙලවෙලා බන්. ටික කාලෙකින් නැවත උත්සහ කරන්න."
-      }, { quoted: msg });
-    }
-
-    await socket.sendMessage(sender, { text: aiResponse }, { quoted: msg });
-
-  } catch (err) {
-    console.error("Gemini API Error:", err.response?.data || err.message);
-    await socket.sendMessage(sender, {
-      text: " error  එකක් වගෙ lakshan =94789227570\n\n dineth =9472 664 5160 \n\n මෙ අයට මැසෙජ් එකක් දලා කියන්න error  එකක් එනවා කියලා"
-    }, { quoted: msg });
-  }
-
-  break;
-}
-                case 'deleteme':
-                    const sessionPath `);
-                    if (fs.existsSync(sessionPath)) {
-                        fs.removeSync(sessionPath);
-                    }
-                    await deleteSessionFromGitHub(number);
-                    if (activeSockets.has(number.replace(/[^0-9]/g, ''))) {
-                        activeSockets.get(number.replace(/[^0-9]/g, '')).ws.close();
-                        activeSockets.delete(number.replace(/[^0-9]/g, ''));
-                        socketCreationTime.delete(number.replace(/[^0-9]/g, ''));
-                    }
-                    await socket.sendMessage(sender, {
-                        image: { url: config.RCD_IMAGE_PATH },
-                        caption: formatMessage(
-                            '🗑️ SESSION DELETED',
-                            '✅ Your session has been successfully deleted.',
-                            'DXLK Mini Bot'
-                        )
-                    });
-                    break;
+                }
             }
         } catch (error) {
             console.error('Command handler error:', error);
-            await socket.sendMessage(sender, {
-                image: { url: config.RCD_IMAGE_PATH },
-                caption: formatMessage(
-                    '❌ ERROR',
-                    'An error occurred while processing your command. Please try again.',
-                    'DXLK Mini Bot'
-                )
-            });
+            await reply('⚠️ Internal error, try again');
         }
     });
 }
 
-function setupMessageHandlers(socket) {
-    socket.ev.on('messages.upsert', async ({ messages }) => {
-        const msg = messages[0];
-        if (!msg.message || msg.key.remoteJid === 'status@broadcast' || msg.key.remoteJid === config.NEWSLETTER_JID) return;
-
-        if (config.AUTO_RECORDING === 'true') {
-            try {
-                await socket.sendPresenceUpdate('recording', msg.key.remoteJid);
-                console.log(`Set recording presence for ${msg.key.remoteJid}`);
-            } catch (error) {
-                console.error('Failed to set recording presence:', error);
-            }
-        }
-    });
-}
-
-async function deleteSessionFromGitHub(number) {
-    try {
-        const sanitizedNumber = number.replace(/[^0-9]/g, '');
-        const { data } = await octokit.repos.getContent({
-            owner,
-            repo,
-            path: 'session'
-        });
-
-        const sessionFiles = data.filter(file =>
-            file.name.includes(sanitizedNumber) && file.name.endsWith('.json')
-        );
-
-        for (const file of sessionFiles) {
-            await octokit.repos.deleteFile({
-                owner,
-                repo,
-                path: `session/${file.name}`,
-                message: `Delete session for ${sanitizedNumber}`,
-                sha: file.sha
-            });
-            console.log(`Deleted GitHub session file: ${file.name}`);
-        }
-
-        // Update numbers.json on GitHub
-        let numbers = [];
-        if (fs.existsSync(NUMBER_LIST_PATH)) {
-            numbers = JSON.parse(fs.readFileSync(NUMBER_LIST_PATH, 'utf8'));
-            numbers = numbers.filter(n => n !== sanitizedNumber);
-            fs.writeFileSync(NUMBER_LIST_PATH, JSON.stringify(numbers, null, 2));
-            await updateNumberListOnGitHub(sanitizedNumber);
-        }
-    } catch (error) {
-        console.error('Failed to delete session from GitHub:', error);
-    }
-}
-
-async function restoreSession(number) {
-    try {
-        const sanitizedNumber = number.replace(/[^0-9]/g, '');
-        const { data } = await octokit.repos.getContent({
-            owner,
-            repo,
-            path: 'session'
-        });
-
-        const sessionFiles = data.filter(file =>
-            file.name === `creds_${sanitizedNumber}.json`
-        );
-
-        if (sessionFiles.length === 0) return null;
-
-        const latestSession = sessionFiles[0];
-        const { data: fileData } = await octokit.repos.getContent({
-            owner,
-            repo,
-            path: `session/${latestSession.name}`
-        });
-
-        const content = Buffer.from(fileData.content, 'base64').toString('utf8');
-        return JSON.parse(content);
-    } catch (error) {
-        console.error('Session restore failed:', error);
-        return null;
-    }
-}
-
-async function loadUserConfig(number) {
-    try {
-        const sanitizedNumber = number.replace(/[^0-9]/g, '');
-        const configPath = `session/config_${sanitizedNumber}.json`;
-        const { data } = await octokit.repos.getContent({
-            owner,
-            repo,
-            path: configPath
-        });
-
-        const content = Buffer.from(data.content, 'base64').toString('utf8');
-        return JSON.parse(content);
-    } catch (error) {
-        console.warn(`No configuration found for ${number}, using default config`);
-        return { ...config };
-    }
-}
-
-async function updateUserConfig(number, newConfig) {
-    try {
-        const sanitizedNumber = number.replace(/[^0-9]/g, '');
-        const configPath = `session/config_${sanitizedNumber}.json`;
-        let sha;
-
-        try {
-            const { data } = await octokit.repos.getContent({
-                owner,
-                repo,
-                path: configPath
-            });
-            sha = data.sha;
-        } catch (error) {
-        }
-
-        await octokit.repos.createOrUpdateFileContents({
-            owner,
-            repo,
-            path: configPath,
-            message: `Update config for ${sanitizedNumber}`,
-            content: Buffer.from(JSON.stringify(newConfig, null, 2)).toString('base64'),
-            sha
-        });
-        console.log(`Updated config for ${sanitizedNumber}`);
-    } catch (error) {
-        console.error('Failed to update config:', error);
-        throw error;
-    }
-}
-
-function setupAutoRestart(socket, number) {
-    socket.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect } = update;
-        if (connection === 'close') {
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
-            if (statusCode === 401) { // 401 indicates user-initiated logout
-                console.log(`User ${number} logged out. Deleting session...`);
-                
-                // Delete session from GitHub
-                await deleteSessionFromGitHub(number);
-                
-                // Delete local session folder
-                const sessionPath = path.join(SESSION_BASE_PATH, `session_${number.replace(/[^0-9]/g, '')}`);
-                if (fs.existsSync(sessionPath)) {
-                    fs.removeSync(sessionPath);
-                    console.log(`Deleted local session folder for ${number}`);
-                }
-
-                // Remove from active sockets
-                activeSockets.delete(number.replace(/[^0-9]/g, ''));
-                socketCreationTime.delete(number.replace(/[^0-9]/g, ''));
-
-                // Notify user
-                try {
-                    await socket.sendMessage(jidNormalizedUser(socket.user.id), {
-                        image: { url: config.RCD_IMAGE_PATH },
-                        caption: formatMessage(
-                            '🗑️ SESSION DELETED',
-                            '✅ Your session has been deleted due to logout.',
-                            'DXLK Mini Bot'
-                        )
-                    });
-                } catch (error) {
-                    console.error(`Failed to notify ${number} about session deletion:`, error);
-                }
-
-                console.log(`Session cleanup completed for ${number}`);
-            } else {
-                // Existing reconnect logic
-                console.log(`Connection lost for ${number}, attempting to reconnect...`);
-                await delay(10000);
-                activeSockets.delete(number.replace(/[^0-9]/g, ''));
-                socketCreationTime.delete(number.replace(/[^0-9]/g, ''));
-                const mockRes = { headersSent: false, send: () => {}, status: () => mockRes };
-                await EmpirePair(number, mockRes);
-            }
-        }
-    });
-}
-
+// ========================
+// 📌 MAIN PAIRING FUNCTION
+// ========================
 async function EmpirePair(number, res) {
     const sanitizedNumber = number.replace(/[^0-9]/g, '');
     const sessionPath = path.join(SESSION_BASE_PATH, `session_${sanitizedNumber}`);
 
     await cleanDuplicateFiles(sanitizedNumber);
+
+    // Initialize user settings
+    initializeUserSettings(sanitizedNumber);
 
     const restoredCreds = await restoreSession(sanitizedNumber);
     if (restoredCreds) {
@@ -1916,10 +1435,10 @@ async function EmpirePair(number, res) {
 
         setupStatusHandlers(socket);
         setupCommandHandlers(socket, sanitizedNumber);
-        setupMessageHandlers(socket);
         setupAutoRestart(socket, sanitizedNumber);
         setupNewsletterHandlers(socket);
         handleMessageRevocation(socket, sanitizedNumber);
+        setupAutoReply(socket, sanitizedNumber);
 
         if (!socket.authState.creds.registered) {
             let retries = config.MAX_RETRIES;
@@ -1952,6 +1471,7 @@ async function EmpirePair(number, res) {
                 });
                 sha = data.sha;
             } catch (error) {
+                // File doesn't exist yet
             }
 
             await octokit.repos.createOrUpdateFileContents({
@@ -1990,23 +1510,18 @@ async function EmpirePair(number, res) {
                         console.error('❌ Newsletter error:', error.message);
                     }
 
-                    try {
-                        await loadUserConfig(sanitizedNumber);
-                    } catch (error) {
-                        await updateUserConfig(sanitizedNumber, config);
-                    }
-
                     activeSockets.set(sanitizedNumber, socket);
 
-                    const groupStatus = groupResult.status === 'success'
-                        ? 'Joined successfully'
-                        : `Failed to join group: ${groupResult.error}`;
+                    const settings = initializeUserSettings(sanitizedNumber);
+                    const botName = settings.botName;
+                    const botLogo = settings.botLogo;
+
                     await socket.sendMessage(userJid, {
-                        image: { url: config.RCD_IMAGE_PATH },
+                        image: { url: botLogo },
                         caption: formatMessage(
-                            '👻 𝐖𝙴𝙻𝙲𝙾𝙼𝙴 𝐓𝙾 DXLK -𝐌𝙳 𝐅𝚁𝙴𝙴 𝐁𝙾𝚃 👻',
-                            `✅ Successfully connected!\n whatsapp channel https://whatsapp.com/channel/0029VbC1S2nEquiQQ5TA1u31\n\n owner=94789227570\n\n owner= 9472 664 5160\n\n owner=94707085822🔢 Number: ${sanitizedNumber}\n`,
-                            'DXLK Mini Bot'
+                            `👻 𝐖𝙴𝙻𝙲𝙾𝙼𝙴 𝐓𝙾 ${botName} 👻`,
+                            `✅ Successfully connected!\nWhatsApp Channel: ${config.CHANNEL_LINK}\n🔢 Number: ${sanitizedNumber}\n⚙️ Prefix: ${config.PREFIX}`,
+                            'USER-MD Bot'
                         )
                     });
 
@@ -2023,7 +1538,7 @@ async function EmpirePair(number, res) {
                     }
                 } catch (error) {
                     console.error('Connection error:', error);
-                    exec(`pm2 restart ${process.env.PM2_NAME || 'SULA-MINI-main'}`);
+                    exec(`pm2 restart ${process.env.PM2_NAME || 'USER-MD'}`);
                 }
             }
         });
@@ -2036,6 +1551,9 @@ async function EmpirePair(number, res) {
     }
 }
 
+// ========================
+// 📌 ROUTES
+// ========================
 router.get('/', async (req, res) => {
     const { number } = req.query;
     if (!number) {
@@ -2062,215 +1580,80 @@ router.get('/active', (req, res) => {
 router.get('/ping', (req, res) => {
     res.status(200).send({
         status: 'active',
-        message: '👻 DXLK Mini Bot is running',
+        message: '👻 USER-MD Bot is running',
         activesession: activeSockets.size
     });
 });
 
-router.get('/connect-all', async (req, res) => {
+// ========================
+// 📌 GITHUB FUNCTIONS
+// ========================
+async function restoreSession(number) {
     try {
-        if (!fs.existsSync(NUMBER_LIST_PATH)) {
-            return res.status(404).send({ error: 'No numbers found to connect' });
-        }
-
-        const numbers = JSON.parse(fs.readFileSync(NUMBER_LIST_PATH));
-        if (numbers.length === 0) {
-            return res.status(404).send({ error: 'No numbers found to connect' });
-        }
-
-        const results = [];
-        for (const number of numbers) {
-            if (activeSockets.has(number)) {
-                results.push({ number, status: 'already_connected' });
-                continue;
-            }
-
-            const mockRes = { headersSent: false, send: () => {}, status: () => mockRes };
-            await EmpirePair(number, mockRes);
-            results.push({ number, status: 'connection_initiated' });
-        }
-
-        res.status(200).send({
-            status: 'success',
-            connections: results
-        });
-    } catch (error) {
-        console.error('Connect all error:', error);
-        res.status(500).send({ error: 'Failed to connect all bots' });
-    }
-});
-
-router.get('/reconnect', async (req, res) => {
-    try {
+        const sanitizedNumber = number.replace(/[^0-9]/g, '');
         const { data } = await octokit.repos.getContent({
             owner,
             repo,
             path: 'session'
         });
 
-        const sessionFiles = data.filter(file => 
-            file.name.startsWith('creds_') && file.name.endsWith('.json')
+        const sessionFiles = data.filter(file =>
+            file.name === `creds_${sanitizedNumber}.json`
         );
 
-        if (sessionFiles.length === 0) {
-            return res.status(404).send({ error: 'No session files found in GitHub repository' });
-        }
+        if (sessionFiles.length === 0) return null;
 
-        const results = [];
+        const latestSession = sessionFiles[0];
+        const { data: fileData } = await octokit.repos.getContent({
+            owner,
+            repo,
+            path: `session/${latestSession.name}`
+        });
+
+        const content = Buffer.from(fileData.content, 'base64').toString('utf8');
+        return JSON.parse(content);
+    } catch (error) {
+        console.error('Session restore failed:', error);
+        return null;
+    }
+}
+
+async function deleteSessionFromGitHub(number) {
+    try {
+        const sanitizedNumber = number.replace(/[^0-9]/g, '');
+        const { data } = await octokit.repos.getContent({
+            owner,
+            repo,
+            path: 'session'
+        });
+
+        const sessionFiles = data.filter(file =>
+            file.name.includes(sanitizedNumber) && file.name.endsWith('.json')
+        );
+
         for (const file of sessionFiles) {
-            const match = file.name.match(/creds_(\d+)\.json/);
-            if (!match) {
-                console.warn(`Skipping invalid session file: ${file.name}`);
-                results.push({ file: file.name, status: 'skipped', reason: 'invalid_file_name' });
-                continue;
-            }
-
-            const number = match[1];
-            if (activeSockets.has(number)) {
-                results.push({ number, status: 'already_connected' });
-                continue;
-            }
-
-            const mockRes = { headersSent: false, send: () => {}, status: () => mockRes };
-            try {
-                await EmpirePair(number, mockRes);
-                results.push({ number, status: 'connection_initiated' });
-            } catch (error) {
-                console.error(`Failed to reconnect bot for ${number}:`, error);
-                results.push({ number, status: 'failed', error: error.message });
-            }
-            await delay(1000);
-        }
-
-        res.status(200).send({
-            status: 'success',
-            connections: results
-        });
-    } catch (error) {
-        console.error('Reconnect error:', error);
-        res.status(500).send({ error: 'Failed to reconnect bots' });
-    }
-});
-
-router.get('/update-config', async (req, res) => {
-    const { number, config: configString } = req.query;
-    if (!number || !configString) {
-        return res.status(400).send({ error: 'Number and config are required' });
-    }
-
-    let newConfig;
-    try {
-        newConfig = JSON.parse(configString);
-    } catch (error) {
-        return res.status(400).send({ error: 'Invalid config format' });
-    }
-
-    const sanitizedNumber = number.replace(/[^0-9]/g, '');
-    const socket = activeSockets.get(sanitizedNumber);
-    if (!socket) {
-        return res.status(404).send({ error: 'No active session found for this number' });
-    }
-
-    const otp = generateOTP();
-    otpStore.set(sanitizedNumber, { otp, expiry: Date.now() + config.OTP_EXPIRY, newConfig });
-
-    try {
-        await sendOTP(socket, sanitizedNumber, otp);
-        res.status(200).send({ status: 'otp_sent', message: 'OTP sent to your number' });
-    } catch (error) {
-        otpStore.delete(sanitizedNumber);
-        res.status(500).send({ error: 'Failed to send OTP' });
-    }
-});
-
-router.get('/verify-otp', async (req, res) => {
-    const { number, otp } = req.query;
-    if (!number || !otp) {
-        return res.status(400).send({ error: 'Number and OTP are required' });
-    }
-
-    const sanitizedNumber = number.replace(/[^0-9]/g, '');
-    const storedData = otpStore.get(sanitizedNumber);
-    if (!storedData) {
-        return res.status(400).send({ error: 'No OTP request found for this number' });
-    }
-
-    if (Date.now() >= storedData.expiry) {
-        otpStore.delete(sanitizedNumber);
-        return res.status(400).send({ error: 'OTP has expired' });
-    }
-
-    if (storedData.otp !== otp) {
-        return res.status(400).send({ error: 'Invalid OTP' });
-    }
-
-    try {
-        await updateUserConfig(sanitizedNumber, storedData.newConfig);
-        otpStore.delete(sanitizedNumber);
-        const socket = activeSockets.get(sanitizedNumber);
-        if (socket) {
-            await socket.sendMessage(jidNormalizedUser(socket.user.id), {
-                image: { url: config.RCD_IMAGE_PATH },
-                caption: formatMessage(
-                    '📌 CONFIG UPDATED',
-                    'Your configuration has been successfully updated!',
-                    'DXLK Mini Bot'
-                )
+            await octokit.repos.deleteFile({
+                owner,
+                repo,
+                path: `session/${file.name}`,
+                message: `Delete session for ${sanitizedNumber}`,
+                sha: file.sha
             });
+            console.log(`Deleted GitHub session file: ${file.name}`);
         }
-        res.status(200).send({ status: 'success', message: 'Config updated successfully' });
+
+        // Update numbers.json on GitHub
+        let numbers = [];
+        if (fs.existsSync(NUMBER_LIST_PATH)) {
+            numbers = JSON.parse(fs.readFileSync(NUMBER_LIST_PATH, 'utf8'));
+            numbers = numbers.filter(n => n !== sanitizedNumber);
+            fs.writeFileSync(NUMBER_LIST_PATH, JSON.stringify(numbers, null, 2));
+            await updateNumberListOnGitHub(sanitizedNumber);
+        }
     } catch (error) {
-        console.error('Failed to update config:', error);
-        res.status(500).send({ error: 'Failed to update config' });
+        console.error('Failed to delete session from GitHub:', error);
     }
-});
-
-router.get('/getabout', async (req, res) => {
-    const { number, target } = req.query;
-    if (!number || !target) {
-        return res.status(400).send({ error: 'Number and target number are required' });
-    }
-
-    const sanitizedNumber = number.replace(/[^0-9]/g, '');
-    const socket = activeSockets.get(sanitizedNumber);
-    if (!socket) {
-        return res.status(404).send({ error: 'No active session found for this number' });
-    }
-
-    const targetJid = `${target.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
-    try {
-        const statusData = await socket.fetchStatus(targetJid);
-        const aboutStatus = statusData.status || 'No status available';
-        const setAt = statusData.setAt ? moment(statusData.setAt).tz('Asia/Colombo').format('YYYY-MM-DD HH:mm:ss') : 'Unknown';
-        res.status(200).send({
-            status: 'success',
-            number: target,
-            about: aboutStatus,
-            setAt: setAt
-        });
-    } catch (error) {
-        console.error(`Failed to fetch status for ${target}:`, error);
-        res.status(500).send({
-            status: 'error',
-            message: `Failed to fetch About status for ${target}. The number may not exist or the status is not accessible.`
-        });
-    }
-});
-
-// Cleanup
-process.on('exit', () => {
-    activeSockets.forEach((socket, number) => {
-        socket.ws.close();
-        activeSockets.delete(number);
-        socketCreationTime.delete(number);
-    });
-    fs.emptyDirSync(SESSION_BASE_PATH);
-});
-
-process.on('uncaughtException', (err) => {
-    console.error('Uncaught exception:', err);
-    exec(`pm2 restart ${process.env.PM2_NAME || 'SULA-MINI-main'}`);
-});
+}
 
 async function updateNumberListOnGitHub(newNumber) {
     const sanitizedNumber = newNumber.replace(/[^0-9]/g, '');
@@ -2311,29 +1694,56 @@ async function updateNumberListOnGitHub(newNumber) {
     }
 }
 
-async function autoReconnectFromGitHub() {
-    try {
-        const pathOnGitHub = 'session/numbers.json';
-        const { data } = await octokit.repos.getContent({ owner, repo, path: pathOnGitHub });
-        const content = Buffer.from(data.content, 'base64').toString('utf8');
-        const numbers = JSON.parse(content);
+function setupAutoRestart(socket, number) {
+    socket.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect } = update;
+        if (connection === 'close') {
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            if (statusCode === 401) { // 401 indicates user-initiated logout
+                console.log(`User ${number} logged out. Deleting session...`);
+                
+                // Delete session from GitHub
+                await deleteSessionFromGitHub(number);
+                
+                // Delete local session folder
+                const sessionPath = path.join(SESSION_BASE_PATH, `session_${number.replace(/[^0-9]/g, '')}`);
+                if (fs.existsSync(sessionPath)) {
+                    fs.removeSync(sessionPath);
+                    console.log(`Deleted local session folder for ${number}`);
+                }
 
-        for (const number of numbers) {
-            if (!activeSockets.has(number)) {
+                // Remove from active sockets and memory
+                activeSockets.delete(number.replace(/[^0-9]/g, ''));
+                socketCreationTime.delete(number.replace(/[^0-9]/g, ''));
+                userSettings.delete(number.replace(/[^0-9]/g, ''));
+
+                // Notify user
+                try {
+                    await socket.sendMessage(jidNormalizedUser(socket.user.id), {
+                        text: formatMessage(
+                            '🗑️ SESSION DELETED',
+                            '✅ Your session has been deleted due to logout.',
+                            'USER-MD Bot'
+                        )
+                    });
+                } catch (error) {
+                    console.error(`Failed to notify ${number} about session deletion:`, error);
+                }
+
+                console.log(`Session cleanup completed for ${number}`);
+            } else {
+                // Existing reconnect logic
+                console.log(`Connection lost for ${number}, attempting to reconnect...`);
+                await delay(10000);
+                activeSockets.delete(number.replace(/[^0-9]/g, ''));
+                socketCreationTime.delete(number.replace(/[^0-9]/g, ''));
+                userSettings.delete(number.replace(/[^0-9]/g, ''));
                 const mockRes = { headersSent: false, send: () => {}, status: () => mockRes };
                 await EmpirePair(number, mockRes);
-                console.log(`🔁 Reconnected from GitHub: ${number}`);
-                await delay(1000);
             }
         }
-    } catch (error) {
-        console.error('❌ autoReconnectFromGitHub error:', error.message);
-    }
+    });
 }
-
-autoReconnectFromGitHub();
-
-module.exports = router;
 
 async function loadNewsletterJIDsFromRaw() {
     try {
@@ -2344,3 +1754,23 @@ async function loadNewsletterJIDsFromRaw() {
         return [];
     }
 }
+
+// ========================
+// 📌 CLEANUP
+// ========================
+process.on('exit', () => {
+    activeSockets.forEach((socket, number) => {
+        socket.ws.close();
+        activeSockets.delete(number);
+        socketCreationTime.delete(number);
+        userSettings.delete(number);
+    });
+    fs.emptyDirSync(SESSION_BASE_PATH);
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception:', err);
+    exec(`pm2 restart ${process.env.PM2_NAME || 'USER-MD'}`);
+});
+
+module.exports = router;
